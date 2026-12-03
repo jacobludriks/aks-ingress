@@ -87,12 +87,18 @@ Controller and Service Mesh Extension, container-service chart and the two TLS S
 to accept the configuration, waits for App Service to read the certificates from Key Vault, deploys
 the external-service code, and waits until a request returns the page through AGC.
 
+A deployment from nothing took about 25 minutes. While the code of a new app is starting, the last step
+prints App Service's whole welcome page a few times after `Not yet:`; that is expected and ends by
+itself.
+
 It is safe to run again, both after a failure and over a working environment. A run over a working
 environment replaces the container-service pod, rewrites external-service and its settings, and adds
 a new version of each Key Vault secret.
 
 Resource names carry a suffix derived from the resource group's id, so a redeployment into a group of
-the same name in the same subscription reuses them. The AGC frontend name (FQDN) is new each time.
+the same name in the same subscription reuses them. The AGC frontend name (FQDN) also came back
+unchanged after a teardown and redeployment, but nothing relies on that: scripts read it from the
+deployment outputs.
 
 ## Use it
 
@@ -126,7 +132,7 @@ request loses the race with AGC closing the connection. Reload.
 .\scripts\verify.ps1
 ```
 
-It prints PASS or FAIL for each check and exits 1 if any fails. It changes nothing except for two
+It takes a few minutes, prints PASS or FAIL for each of its 14 checks and exits 1 if any fails. It changes nothing except for two
 short-lived probes in the cluster (a pod, and a pod in a temporary namespace), which it removes.
 Parameters: `-ResourceGroup`, and `-OperatorIpAddress` (your public address, instead of asking
 api.ipify.org). It needs the `certs\` folder that the last deployment used.
@@ -162,7 +168,10 @@ It leaves, on purpose:
 
 - resource provider registrations in the subscription;
 - `NetworkWatcherRG`, which Azure itself creates in a subscription that has virtual networks;
-- records Azure keeps by itself, such as the activity log.
+- records Azure keeps by itself: the activity log, and an entry for the deleted web app
+  (`az webapp deleted list`), which does not stop an app of the same name being created again.
+
+Allow half an hour, and more if Azure happens to be upgrading the nodes (see Troubleshooting).
 
 ## Certificates
 

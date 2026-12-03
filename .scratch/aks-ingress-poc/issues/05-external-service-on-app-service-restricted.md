@@ -16,7 +16,7 @@ Test the source restriction as soon as external-service reaches AGC: the documen
 - [x] The allowlist is derived from the app's current list on every deploy
 - [x] An optional deploy parameter limits access to external-service to the operator's IP
 - [x] The verify script reports pass or fail for: proxied request shows the full chain, the test modes, and a direct request from the operator's machine with a valid certificate blocked (certificate rejection checks now go through external-service)
-- [ ] Teardown covers everything added
+- [x] Teardown covers everything added
 
 ## Comments
 
@@ -59,3 +59,7 @@ Test the source restriction as soon as external-service reaches AGC: the documen
 - `verify.ps1` now also calls `https://api.ipify.org` (or takes `-OperatorIpAddress`) and must run from a machine outside the app's outbound addresses.
 - App Service's start-up probe (`/robots933456.txt`) is proxied to AGC like any GET.
 - The runbook (troubleshooting, accepted limitations) is still to write; `README.md` has a short external-service section.
+
+### Teardown and first creation proven (ticket 06, 2026-12-03)
+
+`teardown.ps1` removed the App Service plan and app, the NSG, the Key Vault (deleted and purged) and its role assignment. The following deployment from nothing reused the vault and app names, deployed the code to the new app without intervention and passed `verify.ps1`. Details in ticket 06.
