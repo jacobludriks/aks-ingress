@@ -1,0 +1,275 @@
+# Runbook: mTLS ingress to a private AKS cluster
+
+How to deploy, prove, use and remove the proof of concept described in
+`.scratch/aks-ingress-poc/spec.md`.
+
+```
+browser -> external-service -> NSG -> AGC (frontend mTLS) -> Istio mTLS -> container-service sidecar -> container-service
+```
+
+external-service (Linux App Service) stands in for the edge provider. AGC is Application Gateway for
+Containers. container-service runs in a private AKS cluster and renders a page describing the
+connection it received.
+
+All commands are run in Windows PowerShell from the root of the repository.
+
+## Prerequisites
+
+### Tools
+
+| Tool | Needed for | How to get it |
+| --- | --- | --- |
+| Windows PowerShell 5.1 | all scripts | part of Windows |
+| .NET 10 SDK, with access to NuGet | local tests, deploy (publishes external-service), verify (runs it locally for the blocked-direct-access check) | |
+| git | source | |
+| Azure CLI | deploy, verify, teardown | |
+| Bicep CLI | `az` builds the templates with it | `az bicep install` |
+| Helm 3 (only for `lint.ps1`) | linting the chart | portable zip from `https://get.helm.sh`; check it against the matching `.sha256` file |
+
+Docker, kubectl, `openssl` and (for deployment) Helm are not needed: images are built with
+`az acr build`, cluster operations run through `az aks command invoke`, and certificates are generated
+by PowerShell alone.
+
+### Azure
+
+- A subscription in which you can create resource groups, resources and role assignments (Owner, or
+  Contributor plus Role Based Access Control Administrator), register resource providers, and purge a
+  deleted Key Vault (Owner can).
+- 8 vCPUs of DSv5 quota in the region (default `australiaeast`).
+- `deploy.ps1` registers any of these resource providers that are not registered yet:
+  `Microsoft.ContainerService`, `Microsoft.ContainerRegistry`, `Microsoft.Network`,
+  `Microsoft.ManagedIdentity`, `Microsoft.ServiceNetworking`, `Microsoft.NetworkFunction`,
+  `Microsoft.Web`, `Microsoft.KeyVault`.
+
+### Operator machine
+
+`verify.ps1` needs to reach `*.azurewebsites.net` and, unless given `-OperatorIpAddress`,
+`https://api.ipify.org`. It must run from a machine whose public address is not one of
+external-service's outbound addresses, because it proves that this machine cannot reach AGC.
+
+## Run the local tests
+
+No Azure is involved.
+
+```powershell
+dotnet test aks-ingress.slnx
+.\scripts\lint.ps1 -HelmPath <helm.exe>      # Bicep build, chart lint and render
+```
+
+The tests run both .NET services on local ports with a fake AGC between them. They say nothing about
+how real AGC or Istio behave; that is what `verify.ps1` is for.
+
+## Deploy
+
+The resources are billed for as long as they exist: a private AKS cluster with two
+`Standard_D4s_v5` nodes, Application Gateway for Containers, a NAT gateway, a public IP, a container
+registry, an App Service B1 plan and a Key Vault. Tear down when you are done.
+
+```powershell
+az login
+az account set --subscription <subscription id>
+.\scripts\deploy.ps1
+```
+
+The script shows the subscription and waits for you to type `yes`. Nothing else is asked. It ends by
+printing the external-service URL.
+
+| Parameter | Default | Purpose |
+| --- | --- | --- |
+| `-ResourceGroup` | `rg-aks-ingress-poc` | created and tagged `poc=aks-ingress-poc`; an existing group without the tag is refused. AKS creates `<name>-nodes` beside it |
+| `-Location` | `australiaeast` | region |
+| `-IstioRevision` | `asm-1-30` | revision of the AKS Istio add-on; the script checks the region offers it |
+| `-OperatorIpAddress` | none | limits browsing to external-service to this public IPv4 address; a later run without it opens it again |
+| `-ConfirmSubscriptionId` | none | skips the prompt; must be the id of the current subscription |
+
+What it does, in order: checks and provider registration, certificates, Bicep, image build, ALB
+Controller and Service Mesh Extension, container-service chart and the two TLS Secrets, waits for AGC
+to accept the configuration, waits for App Service to read the certificates from Key Vault, deploys
+the external-service code, and waits until a request returns the page through AGC.
+
+It is safe to run again, both after a failure and over a working environment. A run over a working
+environment replaces the container-service pod, rewrites external-service and its settings, and adds
+a new version of each Key Vault secret.
+
+Resource names carry a suffix derived from the resource group's id, so a redeployment into a group of
+the same name in the same subscription reuses them. The AGC frontend name (FQDN) is new each time.
+
+## Use it
+
+Browse to the URL `deploy.ps1` printed
+(`https://app-aks-ingress-poc-<suffix>.azurewebsites.net`, also deployment output
+`externalServiceUrl`):
+
+```powershell
+az deployment group show -g rg-aks-ingress-poc -n aks-ingress-poc --query properties.outputs.externalServiceUrl.value -o tsv
+```
+
+The page shows what external-service sent beside the page container-service returned, including the
+`X-Forwarded-For` hops (your address, then external-service's outbound address). Its links select the
+certificate test mode, which can also be given as `?client-certificate=valid|none|rogue`.
+
+| Outcome shown (`data-outcome`) | Meaning |
+| --- | --- |
+| `http` | AGC answered; the status is shown. Expected for `valid` (200) |
+| `tls-failure` | TCP connected, then AGC ended the TLS connection. Expected for `none` and `rogue` |
+| `unreachable` | no TCP connection: DNS, refused or timed out (the NSG drops packets, so a blocked source times out) |
+| `server-certificate-refused` | external-service did not accept AGC's certificate |
+| `no-response` | connected, but no complete response arrived in time |
+
+On App Service the text of a rejection ends in `tlsv13 alert certificate required` (`none`) or
+`tlsv1 alert unknown ca` (`rogue`). Now and then it ends in `Broken pipe` instead, when sending the
+request loses the race with AGC closing the connection. Reload.
+
+## Verify
+
+```powershell
+.\scripts\verify.ps1
+```
+
+It prints PASS or FAIL for each check and exits 1 if any fails. It changes nothing except for two
+short-lived probes in the cluster (a pod, and a pod in a temporary namespace), which it removes.
+Parameters: `-ResourceGroup`, and `-OperatorIpAddress` (your public address, instead of asking
+api.ipify.org). It needs the `certs\` folder that the last deployment used.
+
+The spec's done criteria and the checks that prove them:
+
+| Done criterion | Check |
+| --- | --- |
+| 1. A request through external-service shows the full client chain | `A request through external-service succeeds and shows the full client chain` |
+| 2. Missing and rogue certificates rejected, valid succeeds | the check above, `No client certificate is rejected by AGC`, `A client certificate from a rogue CA is rejected by AGC` |
+| 3. A direct request from the operator's machine with a valid certificate is blocked | `A request from this machine straight to AGC with a valid client certificate is blocked` |
+| 4. A plaintext call to the pod from outside the mesh is refused | `A plaintext call from a temporary pod outside the mesh is refused` |
+| 5. The environment deploys and tears down by script | not something one run of `verify.ps1` can show: it is `deploy.ps1` from nothing followed by `verify.ps1`, and `teardown.ps1` ending without leftovers |
+
+The other checks cover the private API server, the absence of public IPs in the cluster, the sidecar
+and strict mTLS, mTLS inside the mesh, the pinned ALB Controller versions, the Gateway API resources,
+AGC's mesh identity at the pod, Key Vault access and the NSG rules.
+
+## Tear down
+
+```powershell
+.\scripts\teardown.ps1
+```
+
+It shows the subscription and what it is about to delete, and waits for `yes` (or takes
+`-ConfirmSubscriptionId`; `-ResourceGroup` as for deploy). It deletes the cluster, the AGC
+association, frontend and resource, the role assignments scoped in the two resource groups, and the
+resource group; purges the Key Vault deleted with it; checks that none of these is left; and deletes
+the generated files in `certs\`. It refuses a resource group without the PoC tag. After a partial
+failure, run it again.
+
+It leaves, on purpose:
+
+- resource provider registrations in the subscription;
+- `NetworkWatcherRG`, which Azure itself creates in a subscription that has virtual networks;
+- records Azure keeps by itself, such as the activity log.
+
+## Certificates
+
+`new-certificates.ps1` (run by `deploy.ps1`) writes into `certs\`, which git ignores:
+
+| File | Content | Goes to |
+| --- | --- | --- |
+| `ca.crt` | private CA certificate | cluster Secret, Key Vault |
+| `server.crt`, `server.key` | AGC's server certificate for `container-service.aks-ingress-poc.internal` | cluster Secret |
+| `client.pem` | external-service's client certificate and key | Key Vault |
+| `rogue-ca.crt` | a CA nothing trusts | nowhere |
+| `rogue-client.pem` | client certificate and key from the rogue CA | Key Vault |
+
+The private keys of both CAs are discarded. A complete set is reused, whatever its age; the
+certificates are valid for a year. To replace them:
+
+```powershell
+.\scripts\new-certificates.ps1 -Force
+.\scripts\deploy.ps1
+```
+
+The set exists only in the checkout that deployed. Deploying from another checkout without it creates
+a new set and replaces both the cluster Secrets and the vault secrets.
+
+## Troubleshooting
+
+### Looking inside the cluster
+
+The API server is private. Run commands through Azure; check `exitCode` in the output, because `az`
+itself succeeds even when the command fails.
+
+```powershell
+az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "kubectl get pods -A"
+az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "kubectl describe gateway,httproute,frontendtlspolicy -n container-service"
+az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "kubectl logs -n azure-alb-system deployment/alb-controller --tail=100"
+az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "kubectl logs -n container-service deployment/container-service --tail=100"
+```
+
+external-service logs: `az webapp log tail -g rg-aks-ingress-poc -n <app name>`.
+
+### Deployment
+
+| Symptom | Cause and action |
+| --- | --- |
+| `Not confirmed` or `-ConfirmSubscriptionId ... is not the current subscription` | nothing was changed; check `az account show` |
+| `exists without the tag poc=aks-ingress-poc` | the group is not this PoC's; use another `-ResourceGroup` |
+| `Istio add-on revision ... is not offered` | pass `-IstioRevision` with one the message lists. The ALB Controller versions are pinned in `scripts\common.ps1` |
+| quota error while creating the cluster | request DSv5 quota, or tear down and deploy in another `-Location` |
+| authorisation error on a role assignment or provider registration | see the permissions under Prerequisites |
+| a vault name is reported as taken | a soft-deleted vault from an earlier environment: run `teardown.ps1`, or `az keyvault list-deleted` and `az keyvault purge` |
+| `Image build ... ended with status` | `az acr task logs -r <registry> --run-id <id>` |
+| `AGC has not taken up the configuration` | the report names the condition and reason; then see the ALB Controller log. New role assignments can take some minutes: run `deploy.ps1` again |
+| `App Service has not read the certificates from Key Vault` | usually the app's new role on the vault has not taken effect; the script retries for about ten minutes. Run it again |
+| `external-service did not return the page through AGC` | the message carries external-service's outcome; see the table under Use it. For `unreachable`, compare the NSG with the app's outbound addresses |
+| `Command in the cluster failed` | the message carries the command's output. `az` waits about five minutes for a command; run `deploy.ps1` again |
+
+Never run `helm upgrade` on the release `alb-controller-servicemesh-extension`: its post-upgrade hook
+removes the namespace's mesh label and the client certificate Secret that AGC uses towards the
+sidecar. `deploy.ps1` leaves an installation of the pinned version alone, so if someone has upgraded
+it, uninstall it first and then deploy again (a recovery that has not been tried):
+
+```powershell
+az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "helm uninstall alb-controller-servicemesh-extension -n azure-alb-system --wait"
+.\scripts\deploy.ps1
+```
+
+### Verification
+
+| Symptom | Cause and action |
+| --- | --- |
+| the full-chain check expects another address as the end user | this machine reaches the internet from more than one address: pass `-OperatorIpAddress` |
+| HTTP 403 from external-service | it was deployed with `-OperatorIpAddress` for another address: deploy again |
+| the NSG allowlist differs from the app's outbound addresses | the app's addresses changed since the last deployment: deploy again |
+| a rejection check never reads the expected alert | every attempt ended in `Broken pipe`; run verify again |
+| the direct-access check gives `connected` | this machine's address is admitted: check it against the app's `possibleOutboundIpAddresses`, and the NSG on subnet `agc` |
+| many checks are "Not judged" | they depend on the valid call succeeding; fix the first failure |
+| TLS failures for the valid mode, or a server certificate refused | `certs\`, the cluster Secrets and the vault are from different sets: deploy again from this checkout |
+
+### Teardown
+
+| Symptom | Cause and action |
+| --- | --- |
+| deleting the cluster fails with `ResourceGroupDeletionBlocked` or `OperationNotAllowed ... Rolling Upgrade in progress` | Azure is upgrading the nodes itself. The script tries up to six times, five minutes apart. If it still fails, wait for the upgrade (`az vmss rolling-upgrade get-latest -g rg-aks-ingress-poc-nodes -n <scale set>`) and run it again |
+| `Teardown is incomplete` | the message lists what is left; run `teardown.ps1` again |
+| the Key Vault purge is refused | the account lacks the purge permission: have a subscription Owner run `teardown.ps1` |
+
+## Accepted limitations
+
+This is a proof of concept, not a production design.
+
+- App Service's default outbound addresses are shared with other Azure tenants, so the NSG only
+  narrows exposure. mTLS is the authentication.
+- external-service is open unless deployed with `-OperatorIpAddress`: anyone who finds it can send
+  requests through it to container-service.
+- The pod cannot see external-service's client certificate: it ends at AGC. `X-Forwarded-Client-Cert`
+  names AGC's mesh identity. No documentation was found that AGC forwards client certificate details.
+- The NSG allowlist is read from the app only at deployment.
+- The App Service front end adds headers of its own (for example `CLIENT-IP`, `X-ARR-SSL`,
+  `X-Original-URL`), and external-service passes them on to the pod.
+- external-service proxies GET requests only.
+- One container-service replica, a free-tier cluster and a B1 plan: no autoscaling or high
+  availability. Availability during a redeployment has not been measured.
+- A private CA and a made-up hostname, no rotation or revocation. Certificates and keys sit in
+  `certs\` on the operator's machine.
+- Public container registry and Key Vault endpoints (with authentication); no private endpoints,
+  firewall, forced tunnelling or hub peering; no outbound deny rules.
+- No WAF, DDoS protection, dashboards, alerting, CI/CD, custom domain or user authentication. No real
+  Akamai integration and no Istio ingress gateway.
+- Cluster operations use `az aks command invoke`, which is a convenience for an operator rather than
+  a delivery pipeline.
