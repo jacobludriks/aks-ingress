@@ -11,7 +11,8 @@ namespace LocalPath.Tests;
 
 /// <summary>
 /// Stands in for Application Gateway for Containers: serves TLS, requires a client certificate from the
-/// test CA, adds the forwarding headers and forwards to container-service. Proves nothing about real AGC.
+/// test CA, adds the forwarding headers and forwards to container-service. It refuses other client
+/// certificates during TLS, or optionally with HTTP 400. Proves nothing about real AGC.
 /// </summary>
 public sealed class FakeAgc : IAsyncDisposable
 {
@@ -35,7 +36,8 @@ public sealed class FakeAgc : IAsyncDisposable
         string hostname,
         X509Certificate2 serverCertificate,
         X509Certificate2 clientCa,
-        string? forwardedForOverride)
+        string? forwardedForOverride,
+        bool refuseClientCertificatesWithHttp400)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -44,8 +46,12 @@ public sealed class FakeAgc : IAsyncDisposable
             {
                 // Serving the certificate only for the expected SNI makes a wrong SNI visible to callers.
                 ServerCertificateSelector = (_, sni) => sni == hostname ? serverCertificate : null,
-                ClientCertificateMode = ClientCertificateMode.RequireCertificate,
-                ClientCertificateValidation = (certificate, _, _) => IsSignedBy(certificate, clientCa),
+                // To answer a bad certificate over HTTP, the handshake has to let it through.
+                ClientCertificateMode = refuseClientCertificatesWithHttp400
+                    ? ClientCertificateMode.AllowCertificate
+                    : ClientCertificateMode.RequireCertificate,
+                ClientCertificateValidation = (certificate, _, _) =>
+                    refuseClientCertificatesWithHttp400 || IsSignedBy(certificate, clientCa),
             })));
 
         var app = builder.Build();
@@ -58,9 +64,19 @@ public sealed class FakeAgc : IAsyncDisposable
         {
             BaseAddress = backendAddress,
         };
-        app.Run(context => ForwardAsync(context, backend, forwardedForOverride));
+        app.Run(context =>
+            context.Connection.ClientCertificate is { } presented && IsSignedBy(presented, clientCa)
+                ? ForwardAsync(context, backend, forwardedForOverride)
+                : RefuseAsync(context));
         await app.StartAsync();
         return new FakeAgc(app, backend, serverCertificate);
+    }
+
+    private static Task RefuseAsync(HttpContext context)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return context.Response.WriteAsync(
+            $"Refused: {context.Connection.ClientCertificate?.Subject ?? "no client certificate"}");
     }
 
     private static async Task ForwardAsync(HttpContext context, HttpClient backend, string? forwardedForOverride)

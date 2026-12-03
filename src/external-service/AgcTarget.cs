@@ -5,8 +5,17 @@ namespace ExternalService;
 /// <summary>The one AGC frontend external-service calls, and the certificates for that connection.</summary>
 /// <param name="Address">Where to connect, for example the AGC-generated FQDN.</param>
 /// <param name="Hostname">The name sent as SNI and <c>Host</c>, and expected in AGC's certificate.</param>
+/// <param name="ClientCertificate">Signed by the private CA, which AGC trusts.</param>
+/// <param name="RogueClientCertificate">Signed by another CA, for the test mode AGC must reject.</param>
+/// <param name="CaCertificate">The private CA, the only issuer trusted for AGC's certificate.</param>
+/// <param name="Timeout">How long one call may take before it is reported as failed.</param>
 internal sealed record AgcTarget(
-    Uri Address, string Hostname, X509Certificate2 ClientCertificate, X509Certificate2 CaCertificate)
+    Uri Address,
+    string Hostname,
+    X509Certificate2 ClientCertificate,
+    X509Certificate2 RogueClientCertificate,
+    X509Certificate2 CaCertificate,
+    TimeSpan Timeout)
 {
     public static AgcTarget From(IConfiguration configuration)
     {
@@ -20,12 +29,13 @@ internal sealed record AgcTarget(
             throw new InvalidOperationException("Setting Agc:Address must be an https URL.");
         }
 
-        var clientPem = Required("ClientCertificatePem");
         return new AgcTarget(
             address,
             Required("Hostname"),
-            LoadWithKey(clientPem),
-            X509Certificate2.CreateFromPem(Required("CaCertificatePem")));
+            LoadWithKey(Required("ClientCertificatePem")),
+            LoadWithKey(Required("RogueClientCertificatePem")),
+            X509Certificate2.CreateFromPem(Required("CaCertificatePem")),
+            TimeSpan.FromSeconds(configuration.GetValue("TimeoutSeconds", 20)));
     }
 
     private static X509Certificate2 LoadWithKey(string pem)
