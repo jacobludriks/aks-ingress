@@ -1,0 +1,4 @@
+# Values for linting and rendering the chart locally.
+image:
+  repository: example.azurecr.io/container-service
+  tag: lint

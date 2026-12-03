@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: container-service
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: container-service
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: container-service
+  template:
+    metadata:
+      labels:
+        app: container-service
+    spec:
+      serviceAccountName: container-service
+      automountServiceAccountToken: false
+      containers:
+        - name: container-service
+          image: "{{ required "image.repository is required" .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+          env:
+            - name: ASPNETCORE_HTTP_PORTS
+              value: "{{ .Values.port }}"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          # Istio rewrites HTTP probes so that they work under STRICT mTLS.
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1654 # the "app" user of the .NET images
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

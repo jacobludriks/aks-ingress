@@ -1,0 +1,6 @@
+apiVersion: v2
+name: container-service
+description: container-service in the Istio mesh with strict mTLS
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

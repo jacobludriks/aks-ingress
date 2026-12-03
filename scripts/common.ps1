@@ -1,0 +1,128 @@
+# Helpers shared by deploy.ps1, verify.ps1 and teardown.ps1. Dot-source this file.
+# Written for Windows PowerShell 5.1.
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2
+
+$script:RepoRoot = Split-Path -Parent $PSScriptRoot
+$script:PocTagName = 'poc'
+$script:PocTagValue = 'aks-ingress-poc'
+# Name of the main Bicep deployment; its outputs tell later steps what was created.
+$script:DeploymentName = 'aks-ingress-poc'
+# Set by Select-PocSubscription; every later az call is pinned to it.
+$script:SubscriptionId = $null
+
+function Write-Step([string]$Message) {
+    Write-Host ""
+    Write-Host "== $Message" -ForegroundColor Cyan
+}
+
+# Runs a native program, letting it write to stderr, and throws when it fails.
+function Invoke-Native([string]$Program, [string[]]$Arguments) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $output = & $Program @Arguments }
+    finally { $ErrorActionPreference = $previous }
+    if ($LASTEXITCODE -ne 0) { throw "$Program $($Arguments -join ' ') failed with exit code $LASTEXITCODE" }
+    return ($output -join "`n")
+}
+
+# Runs az against the selected subscription and returns its standard output as one string.
+function Invoke-Az([string[]]$Arguments) {
+    if ($script:SubscriptionId) { $Arguments += @('--subscription', $script:SubscriptionId) }
+    return (Invoke-Native 'az' $Arguments)
+}
+
+function Invoke-AzJson([string[]]$Arguments) {
+    $text = Invoke-Az ($Arguments + @('-o', 'json'))
+    if (-not $text) { return $null }
+    return ($text | ConvertFrom-Json)
+}
+
+# Shows the subscription az is logged in to and pins the script to it. With -RequireConfirmation
+# the operator must agree, either at the prompt or by passing that exact subscription id.
+function Select-PocSubscription([switch]$RequireConfirmation, [string]$ConfirmSubscriptionId, [string]$Action) {
+    $account = Invoke-AzJson @('account', 'show')
+    Write-Host "Subscription : $($account.name)"
+    Write-Host "Id           : $($account.id)"
+    Write-Host "Tenant       : $($account.tenantId)"
+    Write-Host "Signed in as : $($account.user.name)"
+
+    if ($RequireConfirmation) {
+        Write-Host $Action -ForegroundColor Yellow
+        if ($ConfirmSubscriptionId) {
+            if ($ConfirmSubscriptionId -ne $account.id) {
+                throw "-ConfirmSubscriptionId '$ConfirmSubscriptionId' is not the current subscription '$($account.id)'. Nothing was changed."
+            }
+            Write-Host "Confirmed by -ConfirmSubscriptionId."
+        }
+        else {
+            $answer = Read-Host "Type 'yes' to continue"
+            if ($answer -cne 'yes') { throw 'Not confirmed. Nothing was changed.' }
+        }
+    }
+    $script:SubscriptionId = $account.id
+}
+
+function Test-ResourceGroup([string]$Name) {
+    return ((Invoke-Az @('group', 'exists', '-n', $Name)).Trim() -eq 'true')
+}
+
+# The scripts only ever change or delete a resource group that deploy.ps1 created and tagged.
+function Assert-PocResourceGroup([string]$Name) {
+    $group = Invoke-AzJson @('group', 'show', '-n', $Name)
+    $tagged = $group.tags -and
+        $group.tags.PSObject.Properties[$script:PocTagName] -and
+        $group.tags.($script:PocTagName) -eq $script:PocTagValue
+    if (-not $tagged) {
+        throw "Resource group '$Name' exists without the tag $($script:PocTagName)=$($script:PocTagValue), so it does not belong to this PoC. Refusing to touch it."
+    }
+}
+
+function Get-PocOutputs([string]$ResourceGroup) {
+    $deployment = Invoke-AzJson @('deployment', 'group', 'show', '-g', $ResourceGroup, '-n', $script:DeploymentName)
+    $outputs = @{}
+    foreach ($property in $deployment.properties.outputs.PSObject.Properties) {
+        $outputs[$property.Name] = $property.Value.value
+    }
+    return $outputs
+}
+
+# For files that are read on Linux: LF line endings, no byte order mark.
+function Write-UnixFile([string]$Path, [string]$Text) {
+    [IO.File]::WriteAllText($Path, ($Text -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding $false))
+}
+
+# Runs a bash script inside the private cluster with `az aks command invoke` and returns its output.
+# -Attach maps a name in the script's working directory to a local file or directory.
+# `az` exits 0 even when the remote command fails, so the JSON result is checked here.
+function Invoke-AksScript([string]$ResourceGroup, [string]$Cluster, [string]$Script, [hashtable]$Attach = @{}) {
+    $staging = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $staging | Out-Null
+    try {
+        Write-UnixFile (Join-Path $staging 'run.sh') ("set -euo pipefail`n" + $Script + "`n")
+        foreach ($name in $Attach.Keys) {
+            Copy-Item -Recurse -Path $Attach[$name] -Destination (Join-Path $staging $name)
+        }
+        # '--file .' keeps the directory structure; the staging directory holds nothing else.
+        # az's telemetry upload keeps running after az exits and would hold that directory open.
+        $telemetry = $env:AZURE_CORE_COLLECT_TELEMETRY
+        $env:AZURE_CORE_COLLECT_TELEMETRY = 'false'
+        Push-Location $staging
+        try {
+            $result = Invoke-AzJson @('aks', 'command', 'invoke', '-g', $ResourceGroup, '-n', $Cluster,
+                '--command', 'bash run.sh', '--file', '.')
+        }
+        finally {
+            Pop-Location
+            $env:AZURE_CORE_COLLECT_TELEMETRY = $telemetry
+        }
+    }
+    # A leftover temporary directory must not hide the result of the command.
+    finally { Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue }
+
+    if ($result.provisioningState -ne 'Succeeded' -or $result.exitCode -ne 0) {
+        throw "Command in the cluster failed (state $($result.provisioningState), exit code $($result.exitCode)) $($result.reason)`n$($result.logs)"
+    }
+    return [string]$result.logs
+}
