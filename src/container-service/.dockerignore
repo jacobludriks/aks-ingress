@@ -1,0 +1,5 @@
+# No trailing slashes: az acr build does not honour "bin/".
+bin
+obj
+Dockerfile
+.dockerignore
