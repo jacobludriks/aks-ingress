@@ -1,0 +1,60 @@
+using System.Net;
+
+namespace LocalPath.Tests;
+
+public class TargetConnectionTests
+{
+    [Theory]
+    [InlineData("//elsewhere.example/steal")]
+    [InlineData("/@elsewhere.example/steal")]
+    [InlineData("/?url=https://elsewhere.example/")]
+    public async Task The_caller_cannot_change_which_target_is_called(string pathAndQuery)
+    {
+        await using var path = await LocalPathHarness.StartAsync();
+
+        var page = await path.BrowseAsync(
+            new Uri(path.ExternalServiceAddress, "/").AbsoluteUri.TrimEnd('/') + pathAndQuery,
+            ("Host", "elsewhere.example"));
+
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Equal(
+            $"GET https://127.0.0.1:{path.AgcPort}{pathAndQuery}",
+            page.External.GetElementById("sent-request")?.TextContent);
+        Assert.Equal([LocalPathHarness.Hostname], page.ReceivedHeaders.Where(h => h.Name == "host").Select(h => h.Value));
+    }
+
+    [Fact]
+    public async Task Headers_that_belong_to_the_browser_connection_are_not_forwarded()
+    {
+        await using var path = await LocalPathHarness.StartAsync();
+
+        var page = await path.BrowseAsync(
+            "/", ("Connection", "X-This-Hop-Only"), ("X-This-Hop-Only", "1"), ("Accept-Encoding", "gzip"));
+
+        Assert.DoesNotContain(
+            page.ReceivedHeaders,
+            header => header.Name is "x-this-hop-only" or "accept-encoding" or "connection");
+    }
+
+    [Theory]
+    [MemberData(nameof(FailedHandshakes))]
+    public async Task The_call_fails_unless_both_certificates_check_out(LocalPathOptions options)
+    {
+        await using var path = await LocalPathHarness.StartAsync(options);
+
+        var page = await path.BrowseAsync();
+
+        Assert.Equal(HttpStatusCode.BadGateway, page.Status);
+        Assert.Null(page.External.QuerySelector("iframe#received"));
+        Assert.StartsWith("No response from the target:", page.External.GetElementById("agc-failure")?.TextContent);
+    }
+
+    public static TheoryData<LocalPathOptions> FailedHandshakes => new()
+    {
+        // AGC's certificate must come from the private CA and name the configured hostname.
+        new LocalPathOptions { AgcCertificateFromUntrustedCa = true },
+        new LocalPathOptions { AgcCertificateName = "someone-else.poc.test" },
+        // AGC must accept the client certificate external-service presents.
+        new LocalPathOptions { ClientCertificateFromUntrustedCa = true },
+    };
+}
