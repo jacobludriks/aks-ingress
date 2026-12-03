@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using AngleSharp.Html.Dom;
 using AngleSharp.Html.Parser;
 using ContainerService;
@@ -50,26 +51,34 @@ public sealed class LocalPathHarness : IAsyncDisposable
         ]));
 
         var serverPki = options.AgcCertificateFromUntrustedCa ? otherPki : pki;
+        var clientPki = options.ClientCertificateFromUntrustedCa ? otherPki : pki;
+        var certificates = options.CertificateDirectory is { } directory
+            ? PathCertificates.Load(directory)
+            : new PathCertificates(
+                serverPki.IssueServer(options.AgcCertificateName ?? Hostname),
+                pki.CaPem,
+                clientPki.IssueClientPem("external-service"),
+                otherPki.IssueClientPem("rogue-external-service"));
+        using var clientCa = X509Certificate2.CreateFromPem(certificates.CaPem);
         var agc = await FakeAgc.StartAsync(
             containerService,
             Hostname,
-            serverPki.IssueServer(options.AgcCertificateName ?? Hostname),
-            pki.CaCertificate,
+            certificates.Server,
+            X509CertificateLoader.LoadCertificate(clientCa.RawData),
             options.ForwardedForFromAgc,
             options.AgcRefusesClientCertificatesWithHttp400);
         harness._servers.Add(agc);
         harness.AgcPort = agc.Port;
 
-        var clientPki = options.ClientCertificateFromUntrustedCa ? otherPki : pki;
         var externalService = await harness.StartAsync(ExternalServiceApp.Build(
         [
             "--urls=http://127.0.0.1:0",
             $"--Agc:Address={harness.TargetAddress(options)}",
             $"--Agc:Hostname={Hostname}",
-            $"--Agc:ClientCertificatePem={clientPki.IssueClientPem("external-service")}",
-            $"--Agc:RogueClientCertificatePem={otherPki.IssueClientPem("rogue-external-service")}",
+            $"--Agc:ClientCertificatePem={certificates.ClientPem}",
+            $"--Agc:RogueClientCertificatePem={certificates.RogueClientPem}",
             $"--Agc:TimeoutSeconds={(options.AgcNeverAnswers ? 2 : 20)}",
-            $"--Agc:CaCertificatePem={pki.CaPem}",
+            $"--Agc:CaCertificatePem={certificates.CaPem}",
             $"--Edge:FrontEndSuppliesClientAddress={options.FrontEndSuppliesClientAddress}",
             "--Logging:LogLevel:Default=Warning",
         ]));
@@ -150,8 +159,29 @@ public sealed class LocalPathHarness : IAsyncDisposable
     }
 }
 
+/// <summary>What the two ends of the connection between external-service and AGC are given.</summary>
+internal sealed record PathCertificates(X509Certificate2 Server, string CaPem, string ClientPem, string RogueClientPem)
+{
+    /// <summary>The files as scripts/new-certificates.ps1 names them.</summary>
+    public static PathCertificates Load(string directory)
+    {
+        string Read(string name) => File.ReadAllText(Path.Combine(directory, name));
+
+        using var server = X509Certificate2.CreateFromPem(Read("server.crt"), Read("server.key"));
+        return new PathCertificates(
+            // Windows TLS cannot use a key loaded straight from PEM, so round-trip through PKCS#12.
+            X509CertificateLoader.LoadPkcs12(server.Export(X509ContentType.Pkcs12), null),
+            Read("ca.crt"),
+            Read("client.pem"),
+            Read("rogue-client.pem"));
+    }
+}
+
 public sealed record LocalPathOptions
 {
+    /// <summary>Uses certificates from this directory instead of ones issued for the run.</summary>
+    public string? CertificateDirectory { get; init; }
+
     public bool FrontEndSuppliesClientAddress { get; init; }
     public bool AgcCertificateFromUntrustedCa { get; init; }
     public string? AgcCertificateName { get; init; }

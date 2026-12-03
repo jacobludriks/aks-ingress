@@ -1,0 +1,67 @@
+# Publishes container-service through Application Gateway for Containers. AGC terminates TLS,
+# requires a client certificate from the private CA and, through the ALB Controller's mesh
+# extension, connects to the pod's sidecar over Istio mTLS; there is no Istio ingress gateway.
+# The two Secrets referenced here are created by scripts/deploy.ps1, not by this chart.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: agc
+  namespace: {{ .Values.namespace }}
+  annotations:
+    # "Bring your own": Bicep creates the AGC resource and its frontend.
+    alb.networking.azure.io/alb-id: {{ required "agc.resourceId is required" .Values.agc.resourceId | quote }}
+spec:
+  gatewayClassName: azure-alb-external
+  addresses:
+    - type: alb.networking.azure.io/alb-frontend
+      value: {{ required "agc.frontendName is required" .Values.agc.frontendName | quote }}
+  listeners:
+    - name: https-mtls
+      port: 443
+      protocol: HTTPS
+      hostname: {{ required "hostname is required" .Values.hostname | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            group: ""
+            name: agc-listener-tls
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: container-service
+  namespace: {{ .Values.namespace }}
+spec:
+  parentRefs:
+    - name: agc
+      sectionName: https-mtls
+  hostnames:
+    - {{ .Values.hostname | quote }}
+  rules:
+    - backendRefs:
+        - name: container-service
+          port: {{ .Values.port }}
+---
+apiVersion: alb.networking.azure.io/v1
+kind: FrontendTLSPolicy
+metadata:
+  name: client-certificate
+  namespace: {{ .Values.namespace }}
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: agc
+    namespace: {{ .Values.namespace }}
+    sectionNames:
+      - https-mtls
+  default:
+    verify:
+      caCertificateRef:
+        group: ""
+        kind: Secret
+        name: agc-client-ca

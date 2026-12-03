@@ -3,6 +3,7 @@ param location string
 param namePrefix string
 
 var nodeSubnetName = 'aks-nodes'
+var agcSubnetName = 'agc'
 
 resource natPublicIp 'Microsoft.Network/publicIPAddresses@2024-07-01' = {
   name: 'pip-${namePrefix}-nat'
@@ -31,7 +32,6 @@ resource natGateway 'Microsoft.Network/natGateways@2024-07-01' = {
 }
 
 // Subnets are declared inline so that a redeployment does not remove or reset them.
-// 10.0.4.0/24 is left free for the Application Gateway for Containers subnet.
 resource vnet 'Microsoft.Network/virtualNetworks@2024-07-01' = {
   name: 'vnet-${namePrefix}'
   location: location
@@ -51,9 +51,26 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-07-01' = {
           }
         }
       }
+      // For the Application Gateway for Containers association. With Azure CNI Overlay it must be
+      // exactly a /24.
+      {
+        name: agcSubnetName
+        properties: {
+          addressPrefix: '10.0.4.0/24'
+          delegations: [
+            {
+              name: 'agc'
+              properties: {
+                serviceName: 'Microsoft.ServiceNetworking/trafficControllers'
+              }
+            }
+          ]
+        }
+      }
     ]
   }
 }
 
 output vnetName string = vnet.name
 output nodeSubnetName string = nodeSubnetName
+output agcSubnetName string = agcSubnetName

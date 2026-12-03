@@ -11,12 +11,18 @@ namespace LocalPath.Tests;
 
 /// <summary>
 /// Stands in for Application Gateway for Containers: serves TLS, requires a client certificate from the
-/// test CA, adds the forwarding headers and forwards to container-service. It refuses other client
-/// certificates during TLS, or optionally with HTTP 400. Proves nothing about real AGC.
+/// test CA, adds the forwarding headers and forwards to container-service. Like real AGC it refuses a
+/// missing or untrusted client certificate during TLS. It can instead refuse with HTTP 400, which real
+/// AGC was not seen to do, so that a test can read which certificate was offered. Unlike real AGC it
+/// does not list the issuers it accepts (SChannel will not without machine settings). It proves
+/// nothing about real AGC.
 /// </summary>
 public sealed class FakeAgc : IAsyncDisposable
 {
     public const string RequestId = "fake-agc-request-id";
+
+    /// <summary>Real AGC adds the TLS fingerprint of its caller.</summary>
+    private const string Fingerprint = "fake-agc-ja4-fingerprint";
 
     private readonly WebApplication _app;
     private readonly HttpClient _backend;
@@ -83,10 +89,13 @@ public sealed class FakeAgc : IAsyncDisposable
     {
         var headers = context.Request.Headers;
         var peer = context.Connection.RemoteIpAddress!.ToString();
-        headers["X-Forwarded-For"] = forwardedForOverride
-            ?? string.Join(", ", headers["X-Forwarded-For"].Append(peer));
+        var received = string.Join(", ", headers["X-Forwarded-For"].ToArray());
+        // Real AGC appends after a bare comma, without a space.
+        headers["X-Forwarded-For"] = forwardedForOverride ?? (received.Length == 0 ? peer : $"{received},{peer}");
+        // These two replace whatever the caller sent.
         headers["X-Forwarded-Proto"] = "https";
         headers["X-Request-Id"] = RequestId;
+        headers["X-Azure-JA4-Fingerprint"] = Fingerprint;
 
         using var request = new HttpRequestMessage(
             HttpMethod.Get,

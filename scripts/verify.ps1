@@ -34,6 +34,88 @@ function Get-ProbeValue([string]$Logs, [string]$Key) {
     return $match.Groups[1].Value
 }
 
+# Runs external-service on this machine, pointed at the real AGC frontend, with the certificates in
+# the certificate directory. The block gets its base address; the process is stopped afterwards.
+function Invoke-WithLocalExternalService([string]$AgcFqdn, [scriptblock]$Use) {
+    $work = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-edge-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $work | Out-Null
+    $read = { param($name) [IO.File]::ReadAllText((Join-Path $script:CertificateDirectory $name)) }
+    $settings = @{
+        'Agc__Address'                   = "https://$AgcFqdn"
+        'Agc__Hostname'                  = $script:PocHostname
+        'Agc__ClientCertificatePem'      = & $read 'client.pem'
+        'Agc__RogueClientCertificatePem' = & $read 'rogue-client.pem'
+        'Agc__CaCertificatePem'          = & $read 'ca.crt'
+    }
+    $process = $null
+    try {
+        Invoke-Native 'dotnet' @('publish', (Join-Path $script:RepoRoot 'src\external-service'), '-c', 'Release',
+            '-o', (Join-Path $work 'app'), '--nologo', '-v', 'quiet') | Out-Null
+        $listener = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0
+        $listener.Start()
+        $port = $listener.LocalEndpoint.Port
+        $listener.Stop()
+        try {
+            # Settings go through the environment, so that no key appears on a command line.
+            foreach ($name in $settings.Keys) { [Environment]::SetEnvironmentVariable($name, $settings[$name]) }
+            $process = Start-Process dotnet -PassThru -WindowStyle Hidden -WorkingDirectory (Join-Path $work 'app') `
+                -ArgumentList 'ExternalService.dll', "--urls=http://127.0.0.1:$port" `
+                -RedirectStandardOutput (Join-Path $work 'out.log') -RedirectStandardError (Join-Path $work 'err.log')
+        }
+        finally { foreach ($name in $settings.Keys) { [Environment]::SetEnvironmentVariable($name, $null) } }
+        for ($attempt = 1; ; $attempt++) {
+            if ($process.HasExited -or $attempt -gt 60) {
+                throw "external-service did not start:`n$(Get-Content -Raw (Join-Path $work 'out.log'), (Join-Path $work 'err.log'))"
+            }
+            $probe = New-Object Net.Sockets.TcpClient
+            try { $probe.Connect('127.0.0.1', $port); break }
+            catch { Start-Sleep -Milliseconds 500 }
+            finally { $probe.Dispose() }
+        }
+        & $Use "http://127.0.0.1:$port"
+    }
+    finally {
+        if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force; $process.WaitForExit() }
+        Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+    }
+}
+
+# The decoded text of the element with this id, or $null.
+function Get-ElementText([string]$Html, [string]$Id) {
+    $match = [regex]::Match($Html, "id=`"$Id`"[^>]*>(.*?)</", 'Singleline')
+    if (-not $match.Success) { return $null }
+    return [Net.WebUtility]::HtmlDecode($match.Groups[1].Value)
+}
+
+# Browses external-service in one certificate test mode and reads what it reports.
+function Invoke-TestMode([string]$ExternalService, [string]$Mode) {
+    Add-Type -AssemblyName System.Net.Http
+    $client = New-Object Net.Http.HttpClient
+    $client.Timeout = [TimeSpan]::FromSeconds(60)
+    try {
+        $response = $client.GetAsync("$ExternalService/?client-certificate=$Mode").GetAwaiter().GetResult()
+        $html = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        $status = [int]$response.StatusCode
+    }
+    finally { $client.Dispose() }
+    $outcome = [regex]::Match($html, 'data-outcome="([^"]*)"')
+    if (-not $outcome.Success) { throw "external-service (HTTP $status) reported no outcome:`n$html" }
+    $received = [regex]::Match($html, 'id="received"[^>]*srcdoc="([^"]*)"')
+    return @{
+        Outcome   = $outcome.Groups[1].Value
+        AgcStatus = Get-ElementText $html 'agc-status'
+        Failure   = Get-ElementText $html 'agc-failure'
+        Received  = if ($received.Success) { [Net.WebUtility]::HtmlDecode($received.Groups[1].Value) } else { '' }
+    }
+}
+
+function Format-Result($Result) {
+    $text = "outcome $($Result.Outcome)"
+    if ($Result.AgcStatus) { $text += ", HTTP $($Result.AgcStatus)" }
+    if ($Result.Failure) { $text += ". $($Result.Failure)" }
+    return $text
+}
+
 Write-Step 'Target'
 Select-PocSubscription
 $outputs = Get-PocOutputs $ResourceGroup
@@ -45,6 +127,13 @@ $service = "container-service.$namespace.svc.cluster.local:$port"
 $probeImage = 'mcr.microsoft.com/azurelinux/base/core:3.0'
 $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $script:PodIp = $null
+$script:PodName = $null
+# Set once the valid certificate has got through: only then does a refusal mean anything.
+$script:ValidSucceeded = $false
+$script:ValidPage = $null
+$script:NoneFailure = $null
+# The identity of the ALB Controller Service Mesh Extension, under which AGC calls the sidecar.
+$agcMeshIdentity = "spiffe://cluster.local/ns/$($script:AlbNamespace)/sa/alb-controller-istio-extension-sa"
 
 Write-Step 'Cluster'
 
@@ -92,6 +181,7 @@ kubectl get pods -n __NAMESPACE__ -l app=container-service -o json | jq -r '
     $mode = Get-ProbeValue $logs 'mtls_mode'
     # Kept even if this check fails, so that the calls below are still tried.
     $script:PodIp = Get-ProbeValue $logs 'pod_ip'
+    $script:PodName = Get-ProbeValue $logs 'pod_name'
     if ($revision -ne $outputs.istioRevision) { throw "Namespace label istio.io/rev is '$revision', expected '$($outputs.istioRevision)'." }
     if ($mode -ne 'STRICT') { throw "PeerAuthentication mode is '$mode', expected STRICT." }
     if ([int](Get-ProbeValue $logs 'pods') -lt 1) { throw 'There is no container-service pod.' }
@@ -151,6 +241,72 @@ echo "curl_output=$(kubectl logs probe -n __OUTSIDE__ | tr '\r\n' '  ')"
     }
     $reason = [regex]::Match($output, '(?i)curl: \(56\)[^*{]*?reset by peer').Value
     "Connected to $($script:PodIp):$port, then reset: $reason"
+}
+
+Write-Step 'Application Gateway for Containers'
+
+Test-Criterion 'ALB Controller and Service Mesh Extension are installed at the pinned version' {
+    $logs = Invoke-AksScript $ResourceGroup $cluster (@'
+echo "charts=$(helm list -A -o json | jq -r '[.[] | select(.name=="alb-controller" or .name=="__RELEASE__") | "\(.chart) \(.status)"] | sort | join(", ")')"
+echo "revision_label=$(kubectl get namespace __NAMESPACE__ -o json | jq -r '.metadata.labels["istio.io/rev"] // ""')"
+echo "client_certificate_secret=$(kubectl get secret alb-gateway-client-certificate-istio -n __NAMESPACE__ -o name --ignore-not-found)"
+'@ -creplace '__RELEASE__', $script:MeshExtensionRelease -creplace '__NAMESPACE__', $script:AlbNamespace)
+    $charts = Get-ProbeValue $logs 'charts'
+    $expected = "alb-controller-$($script:AlbVersion) deployed, $($script:MeshExtensionRelease)-$($script:AlbVersion) deployed"
+    if ($charts -ne $expected) { throw "Releases are '$charts', expected '$expected'." }
+    if ((Get-ProbeValue $logs 'revision_label') -ne $outputs.istioRevision) {
+        throw "Namespace $($script:AlbNamespace) is not labelled istio.io/rev=$($outputs.istioRevision).`n$logs"
+    }
+    if (-not (Get-ProbeValue $logs 'client_certificate_secret')) { throw "The extension's mesh client certificate Secret is missing.`n$logs" }
+    "$charts; mesh client certificate present in $($script:AlbNamespace)"
+}
+
+Test-Criterion 'Gateway, HTTPRoute and FrontendTLSPolicy are accepted and programmed' {
+    (Wait-AgcConfiguration $ResourceGroup $cluster -Attempts 1 6>$null) -replace "`n", "`n      "
+}
+
+# external-service runs here and calls the real AGC frontend, so that its three test modes are what
+# is judged. The frontend is not yet restricted by source address.
+$agc = $outputs.agcFrontendFqdn
+try {
+    Invoke-WithLocalExternalService $agc {
+        param($externalService)
+
+        Test-Criterion 'Through AGC with the valid client certificate, the container-service page is returned' {
+            $result = Invoke-TestMode $externalService 'valid'
+            if ($result.Outcome -ne 'http' -or $result.AgcStatus -ne '200') { throw (Format-Result $result) }
+            $pod = Get-ElementText $result.Received 'pod-name'
+            if (-not $pod -or ($script:PodName -and $pod -ne $script:PodName)) { throw "The page names pod '$pod', expected '$($script:PodName)'." }
+            $script:ValidSucceeded = $true
+            $script:ValidPage = $result.Received
+            "HTTP 200 from https://$agc (TLS name $($script:PocHostname)), served by pod $pod; TCP peer $(Get-ElementText $result.Received 'tcp-peer'), X-Forwarded-Proto $(Get-ElementText $result.Received 'x-forwarded-proto')"
+        }
+
+        Test-Criterion "The pod sees AGC's mesh identity in X-Forwarded-Client-Cert" {
+            if (-not $script:ValidSucceeded) { throw 'No page, because the valid call failed.' }
+            $header = Get-ElementText $script:ValidPage 'x-forwarded-client-cert'
+            if ($header -notmatch [regex]::Escape("URI=$agcMeshIdentity") + '(;|,|$)') { throw "Expected URI=$agcMeshIdentity, got: $header" }
+            $header
+        }
+
+        foreach ($case in @(@('none', 'No client certificate is rejected by AGC'), @('rogue', 'A client certificate from a rogue CA is rejected by AGC'))) {
+            $mode = $case[0]
+            Test-Criterion $case[1] {
+                if (-not $script:ValidSucceeded) { throw 'Not judged, because the valid certificate did not get through.' }
+                $result = Invoke-TestMode $externalService $mode
+                # AGC refuses with a TLS alert, never with an HTTP response.
+                if ($result.Outcome -ne 'tls-failure') { throw (Format-Result $result) }
+                if ($mode -eq 'none') { $script:NoneFailure = $result.Failure }
+                # AGC refuses an unknown issuer differently from a missing certificate, so the same
+                # failure would mean the rogue certificate was never offered.
+                elseif ($result.Failure -eq $script:NoneFailure) { throw "AGC answered as it does when no certificate is offered. $(Format-Result $result)" }
+                Format-Result $result
+            }
+        }
+    }
+}
+catch {
+    Test-Criterion "external-service can be run against https://$agc" { throw $_ }
 }
 
 Write-Step 'Result'

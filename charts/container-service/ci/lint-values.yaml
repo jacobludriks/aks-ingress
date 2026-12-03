@@ -2,3 +2,7 @@
 image:
   repository: example.azurecr.io/container-service
   tag: lint
+hostname: container-service.example
+agc:
+  resourceId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ServiceNetworking/trafficControllers/example
+  frontendName: frontend

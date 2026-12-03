@@ -18,7 +18,7 @@ public class SentBesideReceivedTests
         Assert.DoesNotContain(sent, header => header.Name == "x-request-id");
         Assert.Contains(("x-request-id", FakeAgc.RequestId), page.ReceivedHeaders);
         // Apart from the headers AGC sets, nothing arrives that is not listed as sent.
-        string[] setByAgc = ["x-forwarded-for", "x-forwarded-proto", "x-request-id"];
+        string[] setByAgc = ["x-forwarded-for", "x-forwarded-proto", "x-request-id", "x-azure-ja4-fingerprint"];
         Assert.Equal(
             sent.Where(header => !setByAgc.Contains(header.Name)).Order(),
             page.ReceivedHeaders.Where(header => !setByAgc.Contains(header.Name)).Order());

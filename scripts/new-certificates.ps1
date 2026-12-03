@@ -1,0 +1,150 @@
+<#
+.SYNOPSIS
+Generates the PoC certificates: a private CA, AGC's server certificate for a made-up hostname,
+external-service's client certificate, and a rogue CA with its own client certificate.
+Needs only Windows PowerShell 5.1. A complete set for the same hostname is kept as it is.
+
+.DESCRIPTION
+Files written to the output directory (never commit them; certs/ and these extensions are ignored by git):
+
+  ca.crt            private CA certificate
+  server.crt        server certificate for the hostname, signed by the CA
+  server.key        its private key
+  client.pem        client certificate and private key, signed by the CA
+  rogue-ca.crt      a second CA that nothing trusts
+  rogue-client.pem  client certificate and private key, signed by the rogue CA
+
+The private keys of both CAs are discarded: to issue anything, generate the whole set again.
+
+.PARAMETER Force
+Replaces a complete set.
+#>
+[CmdletBinding()]
+param(
+    [string]$OutputDirectory,
+    [string]$Hostname,
+    [switch]$Force
+)
+
+. (Join-Path $PSScriptRoot 'common.ps1')
+
+if (-not $OutputDirectory) { $OutputDirectory = $script:CertificateDirectory }
+if (-not $Hostname) { $Hostname = $script:PocHostname }
+# .NET resolves relative paths against the process directory, not the PowerShell location.
+$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+
+$crypto = 'System.Security.Cryptography'
+$x509 = "$crypto.X509Certificates"
+$serverAuthentication = '1.3.6.1.5.5.7.3.1'
+$clientAuthentication = '1.3.6.1.5.5.7.3.2'
+$files = 'ca.crt', 'server.crt', 'server.key', 'client.pem', 'rogue-ca.crt', 'rogue-client.pem'
+
+# An in-memory (unnamed) key, so that nothing is left in the Windows key store.
+function New-Key {
+    $parameters = New-Object "$crypto.CngKeyCreationParameters"
+    $parameters.ExportPolicy = [System.Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
+    $parameters.Parameters.Add((New-Object "$crypto.CngProperty" 'Length', ([BitConverter]::GetBytes(2048)), ([System.Security.Cryptography.CngPropertyOptions]::None)))
+    # [NullString]::Value, because $null would become "" and fail with "Object already exists".
+    $key = [System.Security.Cryptography.CngKey]::Create([System.Security.Cryptography.CngAlgorithm]::Rsa, [NullString]::Value, $parameters)
+    return (New-Object "$crypto.RSACng" $key)
+}
+
+function ConvertTo-Pem([string]$Label, [byte[]]$Bytes) {
+    $lines = [Convert]::ToBase64String($Bytes) -replace '(.{64})', "`$1`n"
+    return "-----BEGIN $Label-----`n$($lines.TrimEnd("`n"))`n-----END $Label-----`n"
+}
+
+function Get-CertificatePem($Certificate) { return (ConvertTo-Pem 'CERTIFICATE' $Certificate.RawData) }
+
+function Get-KeyPem($Key) {
+    return (ConvertTo-Pem 'PRIVATE KEY' $Key.Key.Export([System.Security.Cryptography.CngKeyBlobFormat]::Pkcs8PrivateBlob))
+}
+
+function New-Request([string]$CommonName, $Key) {
+    return (New-Object "$x509.CertificateRequest" "CN=$CommonName", $Key,
+        ([System.Security.Cryptography.HashAlgorithmName]::SHA256),
+        ([System.Security.Cryptography.RSASignaturePadding]::Pkcs1))
+}
+
+function New-Authority([string]$CommonName) {
+    $key = New-Key
+    $request = New-Request $CommonName $key
+    $request.CertificateExtensions.Add((New-Object "$x509.X509BasicConstraintsExtension" $true, $false, 0, $true))
+    $usage = [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]'KeyCertSign, CrlSign'
+    $request.CertificateExtensions.Add((New-Object "$x509.X509KeyUsageExtension" $usage, $true))
+    $identifier = New-Object "$x509.X509SubjectKeyIdentifierExtension" $request.PublicKey, $false
+    $request.CertificateExtensions.Add($identifier)
+    $now = [DateTimeOffset]::UtcNow
+    return @{
+        Certificate = $request.CreateSelfSigned($now.AddMinutes(-10), $now.AddDays(365))
+        Identifier  = $identifier.SubjectKeyIdentifier
+    }
+}
+
+# The authority key identifier extension, which .NET Framework has no class for:
+# SEQUENCE { [0] the 20 byte identifier of the issuer's key }.
+function New-AuthorityKeyIdentifier([string]$Identifier) {
+    [byte[]]$bytes = @(0x30, 0x16, 0x80, 0x14)
+    for ($i = 0; $i -lt $Identifier.Length; $i += 2) { $bytes += [Convert]::ToByte($Identifier.Substring($i, 2), 16) }
+    return (New-Object "$x509.X509Extension" '2.5.29.35', $bytes, $false)
+}
+
+function New-Leaf([string]$CommonName, $Authority, [string]$Usage, [string]$DnsName) {
+    $key = New-Key
+    $request = New-Request $CommonName $key
+    $request.CertificateExtensions.Add((New-Object "$x509.X509BasicConstraintsExtension" $false, $false, 0, $true))
+    $keyUsage = [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]'DigitalSignature, KeyEncipherment'
+    $request.CertificateExtensions.Add((New-Object "$x509.X509KeyUsageExtension" $keyUsage, $true))
+    $usages = New-Object "$crypto.OidCollection"
+    [void]$usages.Add((New-Object "$crypto.Oid" $Usage))
+    $request.CertificateExtensions.Add((New-Object "$x509.X509EnhancedKeyUsageExtension" $usages, $false))
+    $request.CertificateExtensions.Add((New-AuthorityKeyIdentifier $Authority.Identifier))
+    if ($DnsName) {
+        $names = New-Object "$x509.SubjectAlternativeNameBuilder"
+        $names.AddDnsName($DnsName)
+        $request.CertificateExtensions.Add($names.Build())
+    }
+    $serial = New-Object byte[] 16
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($serial)
+    $serial[0] = ($serial[0] -band 0x7f) -bor 0x01
+    # Inside the validity of the authority.
+    $certificate = $request.Create($Authority.Certificate,
+        [DateTimeOffset]::UtcNow.AddMinutes(-5), [DateTimeOffset]::UtcNow.AddDays(364), $serial)
+    return @{ Certificate = $certificate; Key = $key }
+}
+
+function Test-CompleteSet {
+    foreach ($name in $files) {
+        if (-not (Test-Path -LiteralPath (Join-Path $OutputDirectory $name))) { return $false }
+    }
+    $server = New-Object "$x509.X509Certificate2" (Join-Path $OutputDirectory 'server.crt')
+    return ($server.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::DnsName, $false) -eq $Hostname)
+}
+
+function Save-File([string]$Name, [string]$Text) {
+    [IO.File]::WriteAllText((Join-Path $OutputDirectory $Name), $Text)
+}
+
+if (-not $Force -and (Test-CompleteSet)) {
+    Write-Host "Keeping the certificates for $Hostname in $OutputDirectory"
+    return
+}
+
+New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+# So that a run that stops part way never leaves a mixture of two sets that looks complete.
+foreach ($name in $files) { Remove-Item -LiteralPath (Join-Path $OutputDirectory $name) -ErrorAction SilentlyContinue }
+
+$ca = New-Authority 'aks-ingress-poc CA'
+$server = New-Leaf $Hostname $ca $serverAuthentication $Hostname
+$client = New-Leaf 'aks-ingress-poc client' $ca $clientAuthentication
+$rogueCa = New-Authority 'aks-ingress-poc rogue CA'
+$rogueClient = New-Leaf 'aks-ingress-poc rogue client' $rogueCa $clientAuthentication
+
+Save-File 'ca.crt' (Get-CertificatePem $ca.Certificate)
+Save-File 'server.crt' (Get-CertificatePem $server.Certificate)
+Save-File 'server.key' (Get-KeyPem $server.Key)
+Save-File 'client.pem' ((Get-CertificatePem $client.Certificate) + (Get-KeyPem $client.Key))
+Save-File 'rogue-ca.crt' (Get-CertificatePem $rogueCa.Certificate)
+Save-File 'rogue-client.pem' ((Get-CertificatePem $rogueClient.Certificate) + (Get-KeyPem $rogueClient.Key))
+
+Write-Host "Wrote new certificates for $Hostname to $OutputDirectory"

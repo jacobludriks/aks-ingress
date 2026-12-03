@@ -45,6 +45,18 @@ module registry 'modules/registry.bicep' = {
   }
 }
 
+module agc 'modules/agc.bicep' = {
+  name: 'agc'
+  params: {
+    location: location
+    namePrefix: namePrefix
+    vnetName: network.outputs.vnetName
+    agcSubnetName: network.outputs.agcSubnetName
+    oidcIssuerUrl: aks.outputs.oidcIssuerUrl
+    nodeResourceGroupName: nodeResourceGroupName
+  }
+}
+
 output aksName string = aks.outputs.clusterName
 output nodeResourceGroup string = nodeResourceGroupName
 output oidcIssuerUrl string = aks.outputs.oidcIssuerUrl
@@ -52,3 +64,7 @@ output istioRevision string = istioRevision
 output vnetName string = network.outputs.vnetName
 output registryName string = registryName
 output registryLoginServer string = registry.outputs.loginServer
+output agcId string = agc.outputs.agcId
+output agcFrontendName string = agc.outputs.frontendName
+output agcFrontendFqdn string = agc.outputs.frontendFqdn
+output albIdentityClientId string = agc.outputs.albIdentityClientId

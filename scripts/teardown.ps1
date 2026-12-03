@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
-Removes everything deploy.ps1 created: the PoC resource group, the AKS node resource group and
-the role assignments scoped inside them. Safe to run again after a partial failure.
+Removes everything deploy.ps1 created: the PoC resource group, the AKS node resource group, the
+role assignments scoped inside them and the generated certificates. Safe to run again after a
+partial failure.
 
 .PARAMETER ConfirmSubscriptionId
 Skips the prompt. Must be exactly the id of the subscription az is currently set to.
@@ -53,6 +54,22 @@ if ($groupExists) {
         Write-Step "Deleting cluster $($cluster.name)"
         Invoke-Az @('aks', 'delete', '-g', $ResourceGroup, '-n', $cluster.name, '--yes') | Out-Null
     }
+
+    # Application Gateway for Containers goes before the VNet its association sits in: first the
+    # association and the frontend, then the resource itself. The controller that configured it
+    # went with the cluster.
+    $apiVersion = '2025-01-01'
+    foreach ($agc in @(Invoke-AzJson @('resource', 'list', '-g', $ResourceGroup, '--resource-type', 'Microsoft.ServiceNetworking/trafficControllers') | ForEach-Object { $_ })) {
+        Write-Step "Deleting Application Gateway for Containers $($agc.name)"
+        foreach ($kind in 'associations', 'frontends') {
+            $children = Invoke-AzJson @('rest', '--method', 'get', '--url', "https://management.azure.com$($agc.id)/$($kind)?api-version=$apiVersion")
+            foreach ($child in @($children.value | ForEach-Object { $_ })) {
+                Write-Host "  $kind/$($child.name)"
+                Invoke-Az @('resource', 'delete', '--ids', $child.id, '--api-version', $apiVersion) | Out-Null
+            }
+        }
+        Invoke-Az @('resource', 'delete', '--ids', $agc.id, '--api-version', $apiVersion) | Out-Null
+    }
 }
 
 Write-Step 'Deleting role assignments'
@@ -75,3 +92,11 @@ foreach ($name in $ResourceGroup, $nodeResourceGroup) {
 foreach ($assignment in @(Get-PocRoleAssignments)) { $leftovers += "role assignment $($assignment.id)" }
 if ($leftovers.Count -gt 0) { throw "Teardown is incomplete:`n$($leftovers -join "`n")" }
 Write-Host "Removed: $ResourceGroup, $nodeResourceGroup and the role assignments inside them."
+
+# The certificates belonged to that environment; the next deployment generates new ones.
+$generated = 'ca.crt', 'server.crt', 'server.key', 'client.pem', 'rogue-ca.crt', 'rogue-client.pem' |
+    ForEach-Object { Join-Path $script:CertificateDirectory $_ } | Where-Object { Test-Path -LiteralPath $_ }
+if ($generated) {
+    Remove-Item -LiteralPath $generated -Force
+    Write-Host "Removed the generated certificates and keys from $($script:CertificateDirectory)."
+}

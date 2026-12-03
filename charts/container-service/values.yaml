@@ -8,6 +8,14 @@ image:
   repository: "" # required
   tag: "" # required
 
+# The name AGC's listener answers to: SNI and Host must match it.
+hostname: "" # required
+
+# The Application Gateway for Containers that infra/ creates.
+agc:
+  resourceId: "" # required
+  frontendName: "" # required
+
 replicaCount: 1
 port: 8080
 

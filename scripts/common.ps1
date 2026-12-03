@@ -9,6 +9,16 @@ $script:PocTagName = 'poc'
 $script:PocTagValue = 'aks-ingress-poc'
 # Name of the main Bicep deployment; its outputs tell later steps what was created.
 $script:DeploymentName = 'aks-ingress-poc'
+# The made-up name AGC's server certificate carries; external-service sends it as SNI and Host.
+$script:PocHostname = 'container-service.aks-ingress-poc.internal'
+# Where new-certificates.ps1 writes certificates and private keys. Ignored by git.
+$script:CertificateDirectory = Join-Path $script:RepoRoot 'certs'
+# ALB Controller and its Service Mesh Extension: the two charts are released together, so one version.
+$script:AlbVersion = '1.13.1'
+$script:AlbChartRepository = 'oci://mcr.microsoft.com/application-lb/charts'
+# The ALB Controller chart creates this namespace; infra/modules/agc.bicep federates its service account.
+$script:AlbNamespace = 'azure-alb-system'
+$script:MeshExtensionRelease = 'alb-controller-servicemesh-extension'
 # Set by Select-PocSubscription; every later az call is pinned to it.
 $script:SubscriptionId = $null
 
@@ -125,4 +135,34 @@ function Invoke-AksScript([string]$ResourceGroup, [string]$Cluster, [string]$Scr
         throw "Command in the cluster failed (state $($result.provisioningState), exit code $($result.exitCode)) $($result.reason)`n$($result.logs)"
     }
     return [string]$result.logs
+}
+
+# Waits until the ALB Controller reports the Gateway, the HTTPRoute and the FrontendTLSPolicy as
+# taken up. Until the policy is, the listener must not be assumed to ask for client certificates.
+# Returns one line per resource.
+function Wait-AgcConfiguration([string]$ResourceGroup, [string]$Cluster, [int]$Attempts = 4) {
+    $probe = @'
+check() {
+  kubectl get "$1" "$2" -n container-service -o json | jq -r --arg name "$1/$2" '
+    [(.status.conditions // [])[], ((.status.parents // [])[] | .conditions[]), ((.status.listeners // [])[] | .conditions[])] as $c
+    | ($c | map(select(.type == "Accepted" or .type == "Programmed" or .type == "ResolvedRefs"))) as $wanted
+    | (if ($wanted | length) > 0 and ($wanted | all(.status == "True")) then "ready" else "waiting" end) as $state
+    | "\($state) \($name): " + ([$c[] | "\(.type)=\(.status)" + (if .status == "True" then "" else " (\(.reason): \(.message))" end)] | unique | join(", "))'
+}
+for attempt in $(seq 20); do
+  report=$(check gateway agc; check httproute container-service; check frontendtlspolicy client-certificate)
+  if ! grep -q '^waiting' <<<"$report"; then break; fi
+  sleep 10
+done
+echo "$report"
+'@
+    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+        $logs = (Invoke-AksScript $ResourceGroup $Cluster $probe).Trim()
+        if ($logs -notmatch '(?m)^waiting') {
+            Write-Host $logs
+            return $logs
+        }
+        Write-Host $logs
+    }
+    throw "AGC has not taken up the configuration:`n$logs"
 }

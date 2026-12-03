@@ -36,7 +36,8 @@ public class CertificateModeTests
         Assert.Null(page.External.QuerySelector("iframe#received"));
     }
 
-    // How real AGC refuses an untrusted certificate is not documented; it may answer instead of failing TLS.
+    // Real AGC refuses during TLS (above). A target that answers instead is still reported faithfully, and
+    // its answer is how these tests see which certificate was offered.
     [Theory]
     [InlineData("none", "no client certificate")]
     [InlineData("rogue", "CN=rogue-external-service")]

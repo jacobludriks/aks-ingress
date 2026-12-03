@@ -1,6 +1,6 @@
 apiVersion: v2
 name: container-service
-description: container-service in the Istio mesh with strict mTLS
+description: container-service in the Istio mesh with strict mTLS, published through AGC with client certificates
 type: application
-version: 0.1.0
+version: 0.2.0
 appVersion: "0.1.0"
