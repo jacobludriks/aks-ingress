@@ -98,6 +98,56 @@ function Get-PocOutputs([string]$ResourceGroup) {
     return $outputs
 }
 
+# How App Service has fared with each app setting that refers to Key Vault.
+function Get-KeyVaultReferences([string]$WebAppId) {
+    $list = Invoke-AzJson @('rest', '--method', 'get', '--url', "https://management.azure.com$WebAppId/config/configreferences/appsettings?api-version=2024-04-01")
+    return @($list.value | ForEach-Object { $_ })
+}
+
+# Zips a directory's contents with forward slashes in the entry names, as Linux needs.
+# (Compress-Archive in Windows PowerShell writes backslashes.)
+function New-ZipPackage([string]$Directory, [string]$Package) {
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $root = (Get-Item -LiteralPath $Directory).FullName.TrimEnd('\') + '\'
+    $zip = [IO.Compression.ZipFile]::Open($Package, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($file in Get-ChildItem -LiteralPath $Directory -Recurse -File) {
+            $entry = $file.FullName.Substring($root.Length).Replace('\', '/')
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entry) | Out-Null
+        }
+    }
+    finally { $zip.Dispose() }
+}
+
+# Browses external-service until it shows the page that came back through AGC. A freshly deployed app
+# takes a while to start, and AGC a while to follow a changed allowlist.
+function Wait-ExternalService([string]$Url, [int]$TimeoutMinutes = 8) {
+    $until = (Get-Date).AddMinutes($TimeoutMinutes)
+    while ($true) {
+        try {
+            $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 60
+            if ($response.Content -match 'data-outcome="http"') {
+                Write-Host "HTTP $([int]$response.StatusCode) from $Url, with the page returned through AGC."
+                return
+            }
+            $last = $response.Content
+        }
+        catch {
+            $last = $_.Exception.Message
+            # A 502 from external-service carries its report of what went wrong with AGC.
+            if ($_.Exception -is [Net.WebException] -and $_.Exception.Response) {
+                $reader = New-Object IO.StreamReader $_.Exception.Response.GetResponseStream()
+                try { $body = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                $report = [regex]::Match($body, '<p id="outcome".*?</p>(<p id="agc-failure">.*?</p>)?', 'Singleline')
+                if ($report.Success) { $last += " $($report.Value)" }
+            }
+        }
+        if ((Get-Date) -gt $until) { throw "external-service did not return the page through AGC within $TimeoutMinutes minutes. Last answer: $last" }
+        Write-Host "Not yet: $last"
+        Start-Sleep -Seconds 20
+    }
+}
+
 # For files that are read on Linux: LF line endings, no byte order mark.
 function Write-UnixFile([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, ($Text -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding $false))

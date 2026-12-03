@@ -7,7 +7,7 @@ See `.scratch/aks-ingress-poc/spec.md` for what is being proved.
 | Tool | Needed for | How to get it |
 | --- | --- | --- |
 | Windows PowerShell 5.1 | all scripts | part of Windows |
-| .NET 10 SDK | local tests, verify (it runs external-service against AGC) | |
+| .NET 10 SDK | local tests, deploy (publishes external-service), verify (runs it locally for the blocked-direct-access check) | |
 | git | source | |
 | Azure CLI, logged in (`az login`) | deploy, verify, teardown | |
 | Bicep CLI | `az` builds the templates with it | `az bicep install` |
@@ -34,6 +34,21 @@ az account set --subscription <id>
 The three Azure scripts take `-ResourceGroup` (default `rg-aks-ingress-poc`). `deploy.ps1` and
 `teardown.ps1` also take `-ConfirmSubscriptionId <current subscription id>` for unattended runs.
 
+## external-service
+
+`deploy.ps1` ends by printing the URL (`https://app-aks-ingress-poc-<suffix>.azurewebsites.net`, also
+deployment output `externalServiceUrl`). Browse to it; the links on the page select the certificate
+test mode. It is open to anyone unless deployed with
+`.\scripts\deploy.ps1 -OperatorIpAddress <your public IPv4>`; a later run without the parameter opens
+it again.
+
+AGC admits HTTPS only from external-service's possible outbound addresses: an NSG on its subnet,
+rewritten from the app on every deployment. Those addresses are shared with other Azure tenants, so
+the NSG narrows exposure and mTLS remains the authentication.
+
+`verify.ps1` must run from a machine that is not behind one of those addresses. It asks
+`https://api.ipify.org` for this machine's public address unless given `-OperatorIpAddress`.
+
 ## Certificates
 
 `new-certificates.ps1` writes a private CA, AGC's server certificate for the made-up name
@@ -42,5 +57,7 @@ with its own client certificate into `certs/` (ignored by git). The private keys
 not kept. A complete set is reused; `-Force` replaces it, after which `deploy.ps1` has to be run
 again. `teardown.ps1` deletes the set.
 
-`deploy.ps1` puts only the CA certificate and the server certificate and key into the cluster.
+`deploy.ps1` writes the two client certificates (with their keys) and the CA certificate to a Key
+Vault, which external-service reads with its managed identity through Key Vault references in its app
+settings. It puts only the CA certificate and the server certificate and key into the cluster.
 `verify.ps1` needs the same `certs/` directory that the deployment used.
