@@ -10,6 +10,12 @@ param namePrefix string = 'aks-ingress-poc'
 @description('Revision of the AKS Istio service mesh add-on.')
 param istioRevision string = 'asm-1-30'
 
+@description('Tags that mark the cluster, and through it the node resource group, and the Key Vault as this PoC\'s; scripts/teardown.ps1 relies on them.')
+param tags object
+
+@description('Namespace the ALB Controller runs in.')
+param albNamespace string
+
 @description('The made-up name AGC\'s server certificate carries; external-service sends it as SNI and Host.')
 param agcHostname string
 
@@ -64,9 +70,7 @@ module keyVault 'modules/key-vault.bicep' = {
     location: location
     vaultName: keyVaultName
     readerPrincipalId: externalService.outputs.principalId
-    tags: {
-      poc: 'aks-ingress-poc'
-    }
+    tags: tags
     clientCertificatePem: clientCertificatePem
     rogueClientCertificatePem: rogueClientCertificatePem
     caCertificatePem: caCertificatePem
@@ -91,6 +95,7 @@ module aks 'modules/aks.bicep' = {
     nodeResourceGroupName: nodeResourceGroupName
     vnetName: network.outputs.vnetName
     nodeSubnetName: network.outputs.nodeSubnetName
+    tags: tags
   }
 }
 
@@ -111,6 +116,7 @@ module agc 'modules/agc.bicep' = {
     vnetName: network.outputs.vnetName
     agcSubnetName: network.outputs.agcSubnetName
     oidcIssuerUrl: aks.outputs.oidcIssuerUrl
+    albNamespace: albNamespace
     nodeResourceGroupName: nodeResourceGroupName
   }
 }
@@ -129,7 +135,6 @@ module externalServiceSettings 'modules/external-service-settings.bicep' = {
 
 output aksName string = aks.outputs.clusterName
 output nodeResourceGroup string = nodeResourceGroupName
-output oidcIssuerUrl string = aks.outputs.oidcIssuerUrl
 output istioRevision string = istioRevision
 output vnetName string = network.outputs.vnetName
 output registryName string = registryName
@@ -140,5 +145,4 @@ output agcFrontendFqdn string = agc.outputs.frontendFqdn
 output albIdentityClientId string = agc.outputs.albIdentityClientId
 output externalServiceName string = externalService.outputs.name
 output externalServiceUrl string = externalService.outputs.url
-output externalServiceOutboundAddresses array = externalService.outputs.possibleOutboundAddresses
 output keyVaultName string = keyVault.outputs.name

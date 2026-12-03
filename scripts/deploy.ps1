@@ -64,26 +64,26 @@ if (-not $groupExists) {
 
 Write-Step 'Azure resources (Bicep; a new environment takes around 15 minutes)'
 # The certificates for Key Vault go in a parameters file, so that no key appears on a command line.
-$secrets = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-parameters-' + [Guid]::NewGuid().ToString('N') + '.json')
-$read = { param($name) [IO.File]::ReadAllText((Join-Path $script:CertificateDirectory $name)) }
+$parametersFile = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-parameters-' + [Guid]::NewGuid().ToString('N') + '.json')
 try {
     $parameters = @{
         '$schema'      = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'
         contentVersion = '1.0.0.0'
         parameters     = @{
-            clientCertificatePem      = @{ value = & $read 'client.pem' }
-            rogueClientCertificatePem = @{ value = & $read 'rogue-client.pem' }
-            caCertificatePem          = @{ value = & $read 'ca.crt' }
+            tags                      = @{ value = @{ $script:PocTagName = $script:PocTagValue } }
+            clientCertificatePem      = @{ value = Read-CertificateFile 'client.pem' }
+            rogueClientCertificatePem = @{ value = Read-CertificateFile 'rogue-client.pem' }
+            caCertificatePem          = @{ value = Read-CertificateFile 'ca.crt' }
         }
     }
-    [IO.File]::WriteAllText($secrets, ($parameters | ConvertTo-Json -Depth 5))
+    [IO.File]::WriteAllText($parametersFile, ($parameters | ConvertTo-Json -Depth 5))
     Invoke-Az @('deployment', 'group', 'create', '-g', $ResourceGroup, '-n', $script:DeploymentName,
         '--template-file', (Join-Path $script:RepoRoot 'infra\main.bicep'),
-        '--parameters', "@$secrets",
+        '--parameters', "@$parametersFile",
         '--parameters', "location=$Location", "istioRevision=$IstioRevision", "agcHostname=$($script:PocHostname)",
-        "operatorIpAddress=$OperatorIpAddress", '-o', 'none') | Out-Null
+        "albNamespace=$($script:AlbNamespace)", "operatorIpAddress=$OperatorIpAddress", '-o', 'none') | Out-Null
 }
-finally { Remove-Item -Force $secrets -ErrorAction SilentlyContinue }
+finally { Remove-Item -Force $parametersFile -ErrorAction SilentlyContinue }
 $outputs = Get-PocOutputs $ResourceGroup
 
 Write-Step 'container-service image (az acr build)'
@@ -153,23 +153,24 @@ agc:
 "@
 try {
     # --wait stays below the five minutes az waits for a command.
-    $logs = Invoke-AksScript $ResourceGroup $outputs.aksName -Attach @{
+    $install = @'
+helm upgrade --install container-service ./chart --namespace default --values values.yaml --wait --timeout 3m
+# The CA goes first: the listener cannot serve before its certificate exists, and by then the CA
+# it verifies clients against is there too.
+kubectl create secret generic agc-client-ca -n __NAMESPACE__ --from-file=ca.crt=ca.crt \
+  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl create secret tls agc-listener-tls -n __NAMESPACE__ --cert=server.crt --key=server.key \
+  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl get pods -n __NAMESPACE__ -o wide
+'@ -creplace '__NAMESPACE__', (Get-ChartValue 'namespace')
+    $logs = Invoke-AksScript $ResourceGroup $outputs.aksName $install -Attach @{
         'chart'       = (Join-Path $script:RepoRoot 'charts\container-service')
         'values.yaml' = $values
         # Only what AGC needs: no client key and nothing of the rogue CA goes to the cluster.
         'ca.crt'      = (Join-Path $script:CertificateDirectory 'ca.crt')
         'server.crt'  = (Join-Path $script:CertificateDirectory 'server.crt')
         'server.key'  = (Join-Path $script:CertificateDirectory 'server.key')
-    } -Script @'
-helm upgrade --install container-service ./chart --namespace default --values values.yaml --wait --timeout 3m
-# The CA goes first: the listener cannot serve before its certificate exists, and by then the CA
-# it verifies clients against is there too.
-kubectl create secret generic agc-client-ca -n container-service --from-file=ca.crt=ca.crt \
-  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
-kubectl create secret tls agc-listener-tls -n container-service --cert=server.crt --key=server.key \
-  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
-kubectl get pods -n container-service -o wide
-'@
+    }
     Write-Host $logs
 }
 finally { Remove-Item -Force $values }
@@ -196,8 +197,7 @@ Write-Step 'external-service code (dotnet publish, zip deploy)'
 $work = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-package-' + [Guid]::NewGuid().ToString('N'))
 try {
     $published = Join-Path $work 'app'
-    Invoke-Native 'dotnet' @('publish', (Join-Path $script:RepoRoot 'src\external-service'), '-c', 'Release',
-        '-p:UseAppHost=false', '-o', $published, '--nologo', '-v', 'quiet') | Out-Null
+    Publish-ExternalService $published
     $package = Join-Path $work 'external-service.zip'
     New-ZipPackage $published $package
     # No runtime status tracking: it has reported a failed start for a site that did start. The next

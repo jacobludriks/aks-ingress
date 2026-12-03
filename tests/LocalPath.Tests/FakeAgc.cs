@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -48,6 +49,15 @@ public sealed class FakeAgc : IAsyncDisposable
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0, listen =>
+        {
+            // Outside TLS, so it runs after a refused handshake and before the socket closes. Closing at
+            // once, with the caller's request unread, resets the connection and can destroy the alert
+            // that says why. Real AGC's alert reaches external-service.
+            listen.Use(next => async connection =>
+            {
+                await next(connection);
+                await Task.Delay(TimeSpan.FromMilliseconds(200));
+            });
             listen.UseHttps(new HttpsConnectionAdapterOptions
             {
                 // Serving the certificate only for the expected SNI makes a wrong SNI visible to callers.
@@ -58,7 +68,8 @@ public sealed class FakeAgc : IAsyncDisposable
                     : ClientCertificateMode.RequireCertificate,
                 ClientCertificateValidation = (certificate, _, _) =>
                     refuseClientCertificatesWithHttp400 || IsSignedBy(certificate, clientCa),
-            })));
+            });
+        }));
 
         var app = builder.Build();
         var backend = new HttpClient(new SocketsHttpHandler
@@ -66,6 +77,7 @@ public sealed class FakeAgc : IAsyncDisposable
             UseProxy = false,
             UseCookies = false,
             ActivityHeadersPropagator = null,
+            RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8,
         })
         {
             BaseAddress = backendAddress,

@@ -43,9 +43,14 @@ by PowerShell alone.
 
 ### Operator machine
 
-`verify.ps1` needs to reach `*.azurewebsites.net` and, unless given `-OperatorIpAddress`,
-`https://api.ipify.org`. It must run from a machine whose public address is not one of
-external-service's outbound addresses, because it proves that this machine cannot reach AGC.
+`verify.ps1` needs to reach `*.azurewebsites.net`. It must run from a machine whose public address
+is not one of external-service's outbound addresses, because it proves that this machine cannot reach
+AGC.
+
+To learn which address to expect as the end user, `verify.ps1` makes one request to
+`https://api.ipify.org`, a third-party service outside Azure, which answers with this machine's public
+address. The request carries nothing about the PoC, but the service sees that address. To make no such
+call, give the address yourself: `.\scripts\verify.ps1 -OperatorIpAddress <address>`.
 
 ## Run the local tests
 
@@ -82,6 +87,15 @@ printing the external-service URL.
 | `-OperatorIpAddress` | none | limits browsing to external-service to this public IPv4 address; a later run without it opens it again |
 | `-ConfirmSubscriptionId` | none | skips the prompt; must be the id of the current subscription |
 
+`-ConfirmSubscriptionId` is for running without a console to type at. Naming the subscription is the
+confirmation: the script stops, having changed nothing, if `az` is set to any other one. `deploy.ps1`
+and `teardown.ps1` both take it, and for `teardown.ps1` it confirms deletion without a further
+question.
+
+```powershell
+.\scripts\deploy.ps1 -ConfirmSubscriptionId <subscription id>     # az account show --query id -o tsv
+```
+
 What it does, in order: checks and provider registration, certificates, Bicep, image build, ALB
 Controller and Service Mesh Extension, container-service chart and the two TLS Secrets, waits for AGC
 to accept the configuration, waits for App Service to read the certificates from Key Vault, deploys
@@ -114,17 +128,29 @@ The page shows what external-service sent beside the page container-service retu
 `X-Forwarded-For` hops (your address, then external-service's outbound address). Its links select the
 certificate test mode, which can also be given as `?client-certificate=valid|none|rogue`.
 
+external-service is a GET-only proxy. Any path and query is forwarded; every other method (`HEAD`,
+`POST` and so on) is answered with 405 by external-service itself and nothing is sent to AGC. It is
+enough to show the connection and not to stand in for an edge provider in front of a real application.
+
+Browser headers are forwarded, except those that belong to the browser's connection and, on App
+Service, those the platform's front end adds (`CLIENT-IP`, `X-Client-IP`, `X-Client-Port`,
+`DISGUISED-HOST`, `WAS-DEFAULT-HOSTNAME`, `X-SITE-DEPLOYMENT-ID`, `X-Original-URL`,
+`X-WAWS-Unencoded-URL`, `X-AppService-Proto`, `X-Forwarded-Proto`, `X-Forwarded-TlsVersion`,
+`X-ARR-LOG-ID`, `X-ARR-SSL`, `X-ARR-ClientCert`, `Max-Forwards`). A browser's own header of one of
+these names is dropped with them. AGC sets `X-Forwarded-Proto` itself.
+
 | Outcome shown (`data-outcome`) | Meaning |
 | --- | --- |
 | `http` | AGC answered; the status is shown. Expected for `valid` (200) |
-| `tls-failure` | TCP connected, then AGC ended the TLS connection. Expected for `none` and `rogue` |
+| `tls-failure` | TCP connected, then TLS reported an error, such as an alert from AGC. Expected for `none` and `rogue`; the text names the error |
+| `connection-closed` | TCP connected, then the connection ended with neither a response nor a TLS error. This does not show why. A refusal can end this way, and so can anything else that closes early |
 | `unreachable` | no TCP connection: DNS, refused or timed out (the NSG drops packets, so a blocked source times out) |
 | `server-certificate-refused` | external-service did not accept AGC's certificate |
 | `no-response` | connected, but no complete response arrived in time |
 
 On App Service the text of a rejection ends in `tlsv13 alert certificate required` (`none`) or
-`tlsv1 alert unknown ca` (`rogue`). Now and then it ends in `Broken pipe` instead, when sending the
-request loses the race with AGC closing the connection. Reload.
+`tlsv1 alert unknown ca` (`rogue`). Now and then the outcome is `connection-closed` with `Broken pipe`
+instead, when sending the request loses the race with AGC closing the connection. Reload.
 
 ## Verify
 
@@ -145,7 +171,17 @@ The spec's done criteria and the checks that prove them:
 | 2. Missing and rogue certificates rejected, valid succeeds | the check above, `No client certificate is rejected by AGC`, `A client certificate from a rogue CA is rejected by AGC` |
 | 3. A direct request from the operator's machine with a valid certificate is blocked | `A request from this machine straight to AGC with a valid client certificate is blocked` |
 | 4. A plaintext call to the pod from outside the mesh is refused | `A plaintext call from a temporary pod outside the mesh is refused` |
-| 5. The environment deploys and tears down by script | not something one run of `verify.ps1` can show: it is `deploy.ps1` from nothing followed by `verify.ps1`, and `teardown.ps1` ending without leftovers |
+| 5. The environment deploys and tears down by script | **none.** `verify.ps1` prints it as `NOT CHECKED`, and its closing line says so |
+
+A run with no failures therefore shows criteria 1 to 4 only. Criterion 5 is shown by this sequence,
+which destroys the environment and takes over an hour:
+
+1. `.\scripts\teardown.ps1` ends with `Removed: ...`, which it prints only after finding nothing left.
+2. `.\scripts\deploy.ps1`, with no resource group present, ends without a manual step.
+3. `.\scripts\verify.ps1` reports no failures.
+
+It was last done on 2026-12-03 (ticket 06, under Comments), before later changes to the scripts and
+templates.
 
 The other checks cover the private API server, the absence of public IPs in the cluster, the sidecar
 and strict mTLS, mTLS inside the mesh, the pinned ALB Controller versions, the Gateway API resources,
@@ -164,9 +200,19 @@ resource group; purges the Key Vault deleted with it; checks that none of these 
 the generated files in `certs\`. It refuses a resource group without the PoC tag. After a partial
 failure, run it again.
 
+AKS removes the node resource group `<name>-nodes` with the cluster. Should it be left behind, the
+script deletes it only if Azure records a cluster of the PoC resource group as its manager and, when
+the PoC resource group is already gone, the node group also carries the tag `poc=aks-ingress-poc`
+(passed on from the cluster). Otherwise it leaves the group and its role assignments alone and says so.
+This path has been tried against a mocked `az` only.
+
 It leaves, on purpose:
 
-- resource provider registrations in the subscription;
+- resource provider registrations in the subscription. `deploy.ps1` registers those of the list under
+  Prerequisites that are missing and records nothing about which; in the subscription used so far,
+  `Microsoft.ServiceNetworking` and `Microsoft.NetworkFunction` were registered for this PoC and
+  remain. Registrations cost nothing. To remove one that nothing else in the subscription uses:
+  `az provider unregister -n <namespace>`;
 - `NetworkWatcherRG`, which Azure itself creates in a subscription that has virtual networks;
 - records Azure keeps by itself: the activity log, and an entry for the deleted web app
   (`az webapp deleted list`), which does not stop an app of the same name being created again.
@@ -245,7 +291,7 @@ az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "he
 | the full-chain check expects another address as the end user | this machine reaches the internet from more than one address: pass `-OperatorIpAddress` |
 | HTTP 403 from external-service | it was deployed with `-OperatorIpAddress` for another address: deploy again |
 | the NSG allowlist differs from the app's outbound addresses | the app's addresses changed since the last deployment: deploy again |
-| a rejection check never reads the expected alert | every attempt ended in `Broken pipe`; run verify again |
+| `The connection closed every time before ... was read` | every attempt ended in `Broken pipe`; run verify again |
 | the direct-access check gives `connected` | this machine's address is admitted: check it against the app's `possibleOutboundIpAddresses`, and the NSG on subnet `agc` |
 | many checks are "Not judged" | they depend on the valid call succeeding; fix the first failure |
 | TLS failures for the valid mode, or a server certificate refused | `certs\`, the cluster Secrets and the vault are from different sets: deploy again from this checkout |
@@ -256,6 +302,7 @@ az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "he
 | --- | --- |
 | deleting the cluster fails with `ResourceGroupDeletionBlocked` or `OperationNotAllowed ... Rolling Upgrade in progress` | Azure is upgrading the nodes itself. The script tries up to six times, five minutes apart. If it still fails, wait for the upgrade (`az vmss rolling-upgrade get-latest -g rg-aks-ingress-poc-nodes -n <scale set>`) and run it again |
 | `Teardown is incomplete` | the message lists what is left; run `teardown.ps1` again |
+| `resource group <name>-nodes, not touched` | nothing shows the group is this PoC's. Check it (`az group show -n <name>-nodes`); delete it by hand only if it is yours to remove |
 | the Key Vault purge is refused | the account lacks the purge permission: have a subscription Owner run `teardown.ps1` |
 
 ## Accepted limitations
@@ -269,8 +316,8 @@ This is a proof of concept, not a production design.
 - The pod cannot see external-service's client certificate: it ends at AGC. `X-Forwarded-Client-Cert`
   names AGC's mesh identity. No documentation was found that AGC forwards client certificate details.
 - The NSG allowlist is read from the app only at deployment.
-- The App Service front end adds headers of its own (for example `CLIENT-IP`, `X-ARR-SSL`,
-  `X-Original-URL`), and external-service passes them on to the pod.
+- external-service strips the App Service front-end headers that were seen (listed under Use it). One
+  the platform adds later would reach the pod.
 - external-service proxies GET requests only.
 - One container-service replica, a free-tier cluster and a B1 plan: no autoscaling or high
   availability. Availability during a redeployment has not been measured.

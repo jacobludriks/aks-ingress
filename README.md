@@ -16,6 +16,6 @@ dotnet test aks-ingress.slnx                 # local path, no Azure
 az login
 az account set --subscription <id>
 .\scripts\deploy.ps1                         # billable; shows the subscription and asks for confirmation
-.\scripts\verify.ps1                         # PASS or FAIL per criterion
+.\scripts\verify.ps1                         # PASS or FAIL per check; done criterion 5 is not checked
 .\scripts\teardown.ps1                       # removes everything deploy.ps1 created
 ```

@@ -37,7 +37,6 @@ $crypto = 'System.Security.Cryptography'
 $x509 = "$crypto.X509Certificates"
 $serverAuthentication = '1.3.6.1.5.5.7.3.1'
 $clientAuthentication = '1.3.6.1.5.5.7.3.2'
-$files = 'ca.crt', 'server.crt', 'server.key', 'client.pem', 'rogue-ca.crt', 'rogue-client.pem'
 
 # An in-memory (unnamed) key, so that nothing is left in the Windows key store.
 function New-Key {
@@ -114,7 +113,7 @@ function New-Leaf([string]$CommonName, $Authority, [string]$Usage, [string]$DnsN
 }
 
 function Test-CompleteSet {
-    foreach ($name in $files) {
+    foreach ($name in $script:CertificateFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $OutputDirectory $name))) { return $false }
     }
     $server = New-Object "$x509.X509Certificate2" (Join-Path $OutputDirectory 'server.crt')
@@ -132,7 +131,7 @@ if (-not $Force -and (Test-CompleteSet)) {
 
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 # So that a run that stops part way never leaves a mixture of two sets that looks complete.
-foreach ($name in $files) { Remove-Item -LiteralPath (Join-Path $OutputDirectory $name) -ErrorAction SilentlyContinue }
+foreach ($name in $script:CertificateFiles) { Remove-Item -LiteralPath (Join-Path $OutputDirectory $name) -ErrorAction SilentlyContinue }
 
 $ca = New-Authority 'aks-ingress-poc CA'
 $server = New-Leaf $Hostname $ca $serverAuthentication $Hostname
