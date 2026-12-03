@@ -5,6 +5,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
+# Marks what the scripts may change or delete. deploy.ps1 hands it to Bicep for the cluster, which
+# passes it on to the node resource group, and for the Key Vault.
 $script:PocTagName = 'poc'
 $script:PocTagValue = 'aks-ingress-poc'
 # Name of the main Bicep deployment; its outputs tell later steps what was created.
@@ -13,14 +15,29 @@ $script:DeploymentName = 'aks-ingress-poc'
 $script:PocHostname = 'container-service.aks-ingress-poc.internal'
 # Where new-certificates.ps1 writes certificates and private keys. Ignored by git.
 $script:CertificateDirectory = Join-Path $script:RepoRoot 'certs'
+# The files it writes there.
+$script:CertificateFiles = 'ca.crt', 'server.crt', 'server.key', 'client.pem', 'rogue-ca.crt', 'rogue-client.pem'
 # ALB Controller and its Service Mesh Extension: the two charts are released together, so one version.
 $script:AlbVersion = '1.13.1'
 $script:AlbChartRepository = 'oci://mcr.microsoft.com/application-lb/charts'
-# The ALB Controller chart creates this namespace; infra/modules/agc.bicep federates its service account.
+# The ALB Controller chart creates this namespace; deploy.ps1 hands it to Bicep, which federates the
+# controller's service account in it.
 $script:AlbNamespace = 'azure-alb-system'
 $script:MeshExtensionRelease = 'alb-controller-servicemesh-extension'
 # Set by Select-PocSubscription; every later az call is pinned to it.
 $script:SubscriptionId = $null
+
+# A top-level setting of the container-service chart, so that the scripts do not repeat it.
+function Get-ChartValue([string]$Name) {
+    $values = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'charts\container-service\values.yaml'))
+    $match = [regex]::Match($values, "(?m)^$($Name):[ \t]*([^\s#]+)")
+    if (-not $match.Success) { throw "charts\container-service\values.yaml has no top-level '$Name'." }
+    return $match.Groups[1].Value
+}
+
+function Read-CertificateFile([string]$Name) {
+    return [IO.File]::ReadAllText((Join-Path $script:CertificateDirectory $Name))
+}
 
 function Write-Step([string]$Message) {
     Write-Host ""
@@ -78,13 +95,29 @@ function Test-ResourceGroup([string]$Name) {
     return ((Invoke-Az @('group', 'exists', '-n', $Name)).Trim() -eq 'true')
 }
 
-# The scripts only ever change or delete a resource group that deploy.ps1 created and tagged.
+function Test-PocTag($Resource) {
+    $tags = $Resource.PSObject.Properties['tags']
+    return [bool]($tags -and $tags.Value -and $tags.Value.PSObject.Properties[$script:PocTagName] -and
+        $tags.Value.($script:PocTagName) -eq $script:PocTagValue)
+}
+
+# Whether an existing resource group is demonstrably the node resource group of this PoC's cluster:
+# Azure records that a cluster in the PoC resource group manages it, and either that resource group
+# has been checked to be the PoC's (-ResourceGroupIsPoc) or the node group carries the PoC tag
+# itself, which is all that can be asked once the PoC resource group is gone.
+function Test-PocNodeResourceGroup($Group, [string]$ResourceGroup, [switch]$ResourceGroupIsPoc) {
+    $clusters = "/subscriptions/$($script:SubscriptionId)/resourceGroups/$ResourceGroup/providers/Microsoft.ContainerService/managedClusters/"
+    $managedBy = $Group.PSObject.Properties['managedBy']
+    if (-not $managedBy -or -not $managedBy.Value -or
+        -not $managedBy.Value.StartsWith($clusters, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    return ($ResourceGroupIsPoc -or (Test-PocTag $Group))
+}
+
+# The scripts only ever change or delete a resource group that deploy.ps1 created and tagged, and the
+# node resource group that goes with it.
 function Assert-PocResourceGroup([string]$Name) {
     $group = Invoke-AzJson @('group', 'show', '-n', $Name)
-    $tagged = $group.tags -and
-        $group.tags.PSObject.Properties[$script:PocTagName] -and
-        $group.tags.($script:PocTagName) -eq $script:PocTagValue
-    if (-not $tagged) {
+    if (-not (Test-PocTag $group)) {
         throw "Resource group '$Name' exists without the tag $($script:PocTagName)=$($script:PocTagValue), so it does not belong to this PoC. Refusing to touch it."
     }
 }
@@ -119,6 +152,12 @@ function Get-PocOutputs([string]$ResourceGroup) {
 function Get-KeyVaultReferences([string]$WebAppId) {
     $list = Invoke-AzJson @('rest', '--method', 'get', '--url', "https://management.azure.com$WebAppId/config/configreferences/appsettings?api-version=2024-04-01")
     return @($list.value | ForEach-Object { $_ })
+}
+
+# Publishes external-service into the directory, as code the platform's own .NET runtime runs.
+function Publish-ExternalService([string]$Directory) {
+    Invoke-Native 'dotnet' @('publish', (Join-Path $script:RepoRoot 'src\external-service'), '-c', 'Release',
+        '-p:UseAppHost=false', '-o', $Directory, '--nologo', '-v', 'quiet') | Out-Null
 }
 
 # Zips a directory's contents with forward slashes in the entry names, as Linux needs.
@@ -208,9 +247,9 @@ function Invoke-AksScript([string]$ResourceGroup, [string]$Cluster, [string]$Scr
 # taken up. Until the policy is, the listener must not be assumed to ask for client certificates.
 # Returns one line per resource.
 function Wait-AgcConfiguration([string]$ResourceGroup, [string]$Cluster, [int]$Attempts = 4) {
-    $probe = @'
+    $probe = (@'
 check() {
-  kubectl get "$1" "$2" -n container-service -o json | jq -r --arg name "$1/$2" '
+  kubectl get "$1" "$2" -n __NAMESPACE__ -o json | jq -r --arg name "$1/$2" '
     [(.status.conditions // [])[], ((.status.parents // [])[] | .conditions[]), ((.status.listeners // [])[] | .conditions[])] as $c
     | ($c | map(select(.type == "Accepted" or .type == "Programmed" or .type == "ResolvedRefs"))) as $wanted
     | (if ($wanted | length) > 0 and ($wanted | all(.status == "True")) then "ready" else "waiting" end) as $state
@@ -222,7 +261,7 @@ for attempt in $(seq 20); do
   sleep 10
 done
 echo "$report"
-'@
+'@ -creplace '__NAMESPACE__', (Get-ChartValue 'namespace'))
     for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         $logs = (Invoke-AksScript $ResourceGroup $Cluster $probe).Trim()
         if ($logs -notmatch '(?m)^waiting') {

@@ -5,6 +5,7 @@ param istioRevision string
 param nodeResourceGroupName string
 param vnetName string
 param nodeSubnetName string
+param tags object
 
 var networkContributorRoleId = '4d97b98b-1d4f-4787-a291-c67834d212e7'
 
@@ -37,6 +38,8 @@ resource subnetAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 resource cluster 'Microsoft.ContainerService/managedClusters@2025-10-01' = {
   name: 'aks-${namePrefix}'
   location: location
+  // AKS passes these on to the node resource group.
+  tags: tags
   sku: {
     name: 'Base'
     tier: 'Free'

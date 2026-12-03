@@ -8,9 +8,7 @@ internal static class EdgeProxy
         if (ClientCertificateChoice.From(context.Request.QueryString) is not { } choice)
         {
             // Guessing a mode would report an outcome for a test the caller did not ask for.
-            return Results.Text(
-                $"Give {ClientCertificateChoice.Parameter} once, as valid, none or rogue.",
-                statusCode: StatusCodes.Status400BadRequest);
+            return Results.Text(ClientCertificateChoice.Usage, statusCode: StatusCodes.Status400BadRequest);
         }
 
         var path = context.Request.Path.ToUriComponent();

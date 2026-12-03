@@ -79,6 +79,20 @@ public class CertificateModeTests
         Assert.Equal("no-response", page.Outcome);
     }
 
+    [Theory]
+    [InlineData(TargetCloses.DuringTheHandshake)]
+    [InlineData(TargetCloses.AfterTheRequest)]
+    [InlineData(TargetCloses.WithAResetAfterTheRequest)]
+    public async Task A_connection_closed_without_a_TLS_error_is_not_reported_as_a_rejection(TargetCloses when)
+    {
+        await using var path = await LocalPathHarness.StartAsync(new() { AgcCloses = when });
+
+        var page = await path.BrowseAsync("/?client-certificate=none");
+
+        Assert.Equal(HttpStatusCode.BadGateway, page.Status);
+        Assert.Equal("connection-closed", page.Outcome);
+    }
+
     [Fact]
     public async Task No_mode_reuses_what_another_mode_authenticated()
     {

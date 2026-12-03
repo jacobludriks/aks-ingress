@@ -1,8 +1,11 @@
+using System.ComponentModel;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 
 namespace ExternalService;
 
@@ -65,6 +68,9 @@ internal sealed class AgcClient : IDisposable
             UseProxy = false,
             // Nothing goes on the wire that the page does not list as sent.
             ActivityHeadersPropagator = null,
+            // The web server read the browser's header values as UTF-8, so this puts the same bytes on
+            // the wire. By default HttpClient refuses anything beyond ASCII before sending.
+            RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8,
             ConnectTimeout = _target.Timeout,
             ConnectCallback = async (context, token) =>
             {
@@ -132,14 +138,23 @@ internal sealed class AgcClient : IDisposable
             }
 
             // In TLS 1.3 a server refuses a client certificate after the client has finished its side of
-            // the handshake, so the refusal can surface either then or on the first read.
-            var endedByTarget = response is null && failure is HttpRequestException
+            // the handshake, so the refusal can surface either then or on the first read. Where the
+            // connection broke therefore says nothing; only an error from the TLS layer itself does.
+            var kind = AgcFailureKind.NoResponse;
+            if (response is null && failure is HttpRequestException)
             {
-                HttpRequestError: HttpRequestError.SecureConnectionError
-                    or HttpRequestError.ResponseEnded
-                    or HttpRequestError.Unknown,
-            };
-            return Failed(endedByTarget ? AgcFailureKind.TlsFailure : AgcFailureKind.NoResponse, failure);
+                var causes = Causes(failure).ToList();
+                if (causes.Any(IsTlsError))
+                {
+                    kind = AgcFailureKind.TlsFailure;
+                }
+                else if (causes.Any(cause => cause is IOException))
+                {
+                    kind = AgcFailureKind.ConnectionClosed;
+                }
+            }
+
+            return Failed(kind, failure);
         }
         finally
         {
@@ -147,16 +162,23 @@ internal sealed class AgcClient : IDisposable
         }
     }
 
-    private static string Describe(Exception failure)
+    /// <summary>
+    /// An alert from the target, or bytes that are not valid TLS. Windows reports these as an SChannel
+    /// status, Linux as an OpenSSL error. A closed, reset or broken connection is only a socket error.
+    /// </summary>
+    private static bool IsTlsError(Exception cause) =>
+        cause is AuthenticationException or CryptographicException or Win32Exception and not SocketException;
+
+    private static IEnumerable<Exception> Causes(Exception failure)
     {
-        var messages = new List<string>();
         for (var current = failure; current is not null; current = current.InnerException)
         {
-            messages.Add(current.Message);
+            yield return current;
         }
-
-        return string.Join(" -> ", messages);
     }
+
+    private static string Describe(Exception failure) =>
+        string.Join(" -> ", Causes(failure).Select(cause => cause.Message));
 
     public void Dispose()
     {
@@ -179,8 +201,11 @@ internal enum AgcFailureKind
     /// <summary>external-service did not accept the certificate the target presented.</summary>
     ServerCertificateRefused,
 
-    /// <summary>The target ended the TLS connection without an HTTP response.</summary>
+    /// <summary>The TLS layer reported an error, such as an alert from the target, instead of a response.</summary>
     TlsFailure,
+
+    /// <summary>The connection ended without a response and without a TLS error, so why is not known.</summary>
+    ConnectionClosed,
 
     /// <summary>The connection was made, but no complete, readable response arrived in time.</summary>
     NoResponse,

@@ -2,7 +2,9 @@
 .SYNOPSIS
 Removes everything deploy.ps1 created: the PoC resource group, the AKS node resource group, the
 role assignments scoped inside them, the soft-deleted Key Vault left behind and the generated
-certificates. Safe to run again after a partial failure.
+certificates. Safe to run again after a partial failure. A node resource group that outlived its
+cluster is deleted only if it is demonstrably this PoC's; otherwise it and its role assignments are
+left alone and reported.
 
 .PARAMETER ConfirmSubscriptionId
 Skips the prompt. Must be exactly the id of the subscription az is currently set to.
@@ -19,10 +21,8 @@ param(
 function Get-PocDeletedKeyVaults {
     $prefix = "/subscriptions/$($script:SubscriptionId)/resourceGroups/$ResourceGroup/providers/"
     foreach ($vault in @(Invoke-AzJson @('keyvault', 'list-deleted', '--resource-type', 'vault') | ForEach-Object { $_ })) {
-        $tags = $vault.properties.PSObject.Properties['tags']
         if ($vault.properties.vaultId.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and
-            $tags -and $tags.Value -and $tags.Value.PSObject.Properties[$script:PocTagName] -and
-            $tags.Value.($script:PocTagName) -eq $script:PocTagValue) {
+            (Test-PocTag $vault.properties)) {
             $vault
         }
     }
@@ -31,9 +31,12 @@ function Get-PocDeletedKeyVaults {
 # Same name infra/main.bicep gives the AKS node resource group.
 $nodeResourceGroup = "$ResourceGroup-nodes"
 
-# Only assignments scoped at or below the PoC's two resource groups; inherited ones are not ours.
+# Only assignments scoped at or below the PoC's two resource groups; inherited ones are not ours,
+# nor are those in a group that has the node resource group's name but is not the PoC's.
 function Get-PocRoleAssignments {
-    $prefixes = foreach ($name in $ResourceGroup, $nodeResourceGroup) {
+    $names = @($ResourceGroup)
+    if (-not $foreignNodeGroup) { $names += $nodeResourceGroup }
+    $prefixes = foreach ($name in $names) {
         "/subscriptions/$($script:SubscriptionId)/resourceGroups/$name"
     }
     foreach ($assignment in @(Invoke-AzJson @('role', 'assignment', 'list', '--all') | ForEach-Object { $_ })) {
@@ -53,6 +56,16 @@ Select-PocSubscription -RequireConfirmation -ConfirmSubscriptionId $ConfirmSubsc
 
 $groupExists = Test-ResourceGroup $ResourceGroup
 if ($groupExists) { Assert-PocResourceGroup $ResourceGroup }
+
+# Judged before anything is deleted, while the PoC resource group can still vouch for it.
+$foreignNodeGroup = $false
+if (Test-ResourceGroup $nodeResourceGroup) {
+    $nodes = Invoke-AzJson @('group', 'show', '-n', $nodeResourceGroup)
+    $foreignNodeGroup = -not (Test-PocNodeResourceGroup $nodes $ResourceGroup -ResourceGroupIsPoc:$groupExists)
+    if ($foreignNodeGroup) {
+        Write-Warning "Resource group '$nodeResourceGroup' is not demonstrably the node resource group of this PoC. It and its role assignments will not be touched."
+    }
+}
 
 # Listed before anything is deleted, so that none is lost track of.
 $assignments = @(Get-PocRoleAssignments)
@@ -97,6 +110,13 @@ if ($groupExists) {
     Invoke-Az @('group', 'delete', '-n', $ResourceGroup, '--yes') | Out-Null
 }
 
+# AKS removes the node resource group with the cluster. One that outlived it would otherwise stay,
+# and fail the check below on every run.
+if (-not $foreignNodeGroup -and (Test-ResourceGroup $nodeResourceGroup)) {
+    Write-Step "Deleting node resource group $nodeResourceGroup, left behind by its cluster"
+    Invoke-Az @('group', 'delete', '-n', $nodeResourceGroup, '--yes') | Out-Null
+}
+
 # Also when the group was already gone: an earlier run may have stopped between the two.
 foreach ($vault in @(Get-PocDeletedKeyVaults)) {
     Write-Step "Purging deleted Key Vault $($vault.name)"
@@ -105,8 +125,12 @@ foreach ($vault in @(Get-PocDeletedKeyVaults)) {
 
 Write-Step 'Checking nothing is left'
 $leftovers = @()
-foreach ($name in $ResourceGroup, $nodeResourceGroup) {
-    if (Test-ResourceGroup $name) { $leftovers += "resource group $name" }
+if (Test-ResourceGroup $ResourceGroup) { $leftovers += "resource group $ResourceGroup" }
+if (Test-ResourceGroup $nodeResourceGroup) {
+    $leftovers += if ($foreignNodeGroup) {
+        "resource group $($nodeResourceGroup), not touched: nothing shows it is this PoC's (it must be managed by a cluster of '$ResourceGroup' and, once that group is gone, carry the tag $($script:PocTagName)=$($script:PocTagValue)). If it is yours to remove, delete it by hand."
+    }
+    else { "resource group $nodeResourceGroup" }
 }
 foreach ($assignment in @(Get-PocRoleAssignments)) { $leftovers += "role assignment $($assignment.id)" }
 foreach ($vault in @(Get-PocDeletedKeyVaults)) { $leftovers += "soft-deleted Key Vault $($vault.name)" }
@@ -114,7 +138,7 @@ if ($leftovers.Count -gt 0) { throw "Teardown is incomplete:`n$($leftovers -join
 Write-Host "Removed: $ResourceGroup, $nodeResourceGroup, the role assignments inside them and any soft-deleted Key Vault."
 
 # The certificates belonged to that environment; the next deployment generates new ones.
-$generated = 'ca.crt', 'server.crt', 'server.key', 'client.pem', 'rogue-ca.crt', 'rogue-client.pem' |
+$generated = $script:CertificateFiles |
     ForEach-Object { Join-Path $script:CertificateDirectory $_ } | Where-Object { Test-Path -LiteralPath $_ }
 if ($generated) {
     Remove-Item -LiteralPath $generated -Force

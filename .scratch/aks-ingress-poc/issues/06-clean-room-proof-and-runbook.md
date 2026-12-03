@@ -38,3 +38,10 @@
 ### Runbook
 
 `docs/runbook.md`; `README.md` now points to it. The commands for the output URL, cluster inspection and logs were run against the new environment. Not tried: recovery from a `helm upgrade` of the Service Mesh Extension, replacing certificates with `-Force`, a Key Vault purge by an account other than the one used here. `-OperatorIpAddress` was not repeated in this ticket (observed in 05).
+
+### Review fixes (2026-12-03)
+
+- Redeployed over this environment from the review worktree (its `certs/` is the set above). The cluster now carries the tag `poc=aks-ingress-poc`, and Azure passed it on to `rg-aks-ingress-poc-nodes`.
+- On Linux, refusals read as `tls-failure` with the OpenSSL alert; `Broken pipe` now reads as `connection-closed` (6 of 20 calls for `none`, 15 of 25 for `rogue`), so `verify.ps1` tries up to 20 times.
+- The App Service front-end headers no longer reach the pod. The front end itself percent-encodes header values beyond ASCII before external-service sees them.
+- Not run: `teardown.ps1`, so done criterion 5 has not been shown for the changed scripts and templates. Its handling of a left-behind node resource group was tried against a mocked `az` only.

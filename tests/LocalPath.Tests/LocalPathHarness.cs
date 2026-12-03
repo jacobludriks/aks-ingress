@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using AngleSharp.Html.Dom;
 using AngleSharp.Html.Parser;
 using ContainerService;
@@ -69,6 +70,12 @@ public sealed class LocalPathHarness : IAsyncDisposable
             options.AgcRefusesClientCertificatesWithHttp400);
         harness._servers.Add(agc);
         harness.AgcPort = agc.Port;
+        if (options.AgcCloses is { } when)
+        {
+            var closing = ClosingTarget.Start(certificates.Server, when);
+            harness._servers.Add(closing);
+            harness.AgcPort = closing.Port;
+        }
 
         var externalService = await harness.StartAsync(ExternalServiceApp.Build(
         [
@@ -137,6 +144,8 @@ public sealed class LocalPathHarness : IAsyncDisposable
         var handler = new SocketsHttpHandler
         {
             UseProxy = false,
+            // A browser may put more than ASCII in a header value.
+            RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8,
             ConnectCallback = async (context, cancellation) =>
             {
                 var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -192,6 +201,10 @@ public sealed record LocalPathOptions
 
     public bool AgcRefusesClientCertificatesWithHttp400 { get; init; }
     public bool AgcNeverAnswers { get; init; }
+
+    /// <summary>The target is not the fake AGC but one that ends every connection without a word.</summary>
+    public TargetCloses? AgcCloses { get; init; }
+
     public UnreachableTarget? Unreachable { get; init; }
 }
 

@@ -36,6 +36,18 @@ public class TargetConnectionTests
             header => header.Name is "x-this-hop-only" or "accept-encoding" or "connection");
     }
 
+    [Fact]
+    public async Task A_header_value_beyond_ASCII_is_forwarded_as_the_browser_sent_it()
+    {
+        await using var path = await LocalPathHarness.StartAsync();
+
+        var page = await path.BrowseAsync("/", ("X-Anything-Else", "Zürich 東京"));
+
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains(("x-anything-else", "Zürich 東京"), page.SentHeaders);
+        Assert.Contains(("x-anything-else", "Zürich 東京"), page.ReceivedHeaders);
+    }
+
     [Theory]
     [MemberData(nameof(FailedHandshakes))]
     public async Task The_call_fails_unless_both_certificates_check_out(LocalPathOptions options, string outcome)

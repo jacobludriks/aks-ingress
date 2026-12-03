@@ -18,6 +18,17 @@ internal sealed record ClientCertificateChoice(ClientCertificateMode Mode, strin
 
     public static string NameOf(ClientCertificateMode mode) => mode.ToString().ToLowerInvariant();
 
+    public static string LabelOf(ClientCertificateMode mode) => mode switch
+    {
+        ClientCertificateMode.Valid => "Valid certificate",
+        ClientCertificateMode.None => "No certificate",
+        _ => "Rogue-CA certificate",
+    };
+
+    /// <summary>What to tell a caller whose choice names no mode.</summary>
+    public static string Usage { get; } =
+        $"Give {Parameter} once, as one of: {string.Join(", ", Enum.GetValues<ClientCertificateMode>().Select(NameOf))}.";
+
     /// <summary>Null when the parameter is repeated or names no mode.</summary>
     public static ClientCertificateChoice? From(QueryString query)
     {

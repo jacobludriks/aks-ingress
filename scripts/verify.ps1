@@ -1,7 +1,9 @@
 <#
 .SYNOPSIS
-Checks the deployed environment and reports PASS or FAIL for each criterion.
-Exits 1 if anything fails. Creates only short-lived probe pods, which it removes.
+Checks the deployed environment and reports PASS or FAIL for each check. Exits 1 if any fails.
+Creates only short-lived probe pods, which it removes. Done criterion 5 of the spec (the environment
+deploys and tears down by script) cannot be judged from a running environment and is reported as
+NOT CHECKED.
 
 .PARAMETER OperatorIpAddress
 The public address this machine browses from, expected as the end user in the forwarding chain.
@@ -44,18 +46,16 @@ function Get-ProbeValue([string]$Logs, [string]$Key) {
 function Invoke-WithLocalExternalService([string]$AgcFqdn, [scriptblock]$Use) {
     $work = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-edge-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
-    $read = { param($name) [IO.File]::ReadAllText((Join-Path $script:CertificateDirectory $name)) }
     $settings = @{
         'Agc__Address'                   = "https://$AgcFqdn"
         'Agc__Hostname'                  = $script:PocHostname
-        'Agc__ClientCertificatePem'      = & $read 'client.pem'
-        'Agc__RogueClientCertificatePem' = & $read 'rogue-client.pem'
-        'Agc__CaCertificatePem'          = & $read 'ca.crt'
+        'Agc__ClientCertificatePem'      = Read-CertificateFile 'client.pem'
+        'Agc__RogueClientCertificatePem' = Read-CertificateFile 'rogue-client.pem'
+        'Agc__CaCertificatePem'          = Read-CertificateFile 'ca.crt'
     }
     $process = $null
     try {
-        Invoke-Native 'dotnet' @('publish', (Join-Path $script:RepoRoot 'src\external-service'), '-c', 'Release',
-            '-o', (Join-Path $work 'app'), '--nologo', '-v', 'quiet') | Out-Null
+        Publish-ExternalService (Join-Path $work 'app')
         $listener = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0
         $listener.Start()
         $port = $listener.LocalEndpoint.Port
@@ -161,8 +161,8 @@ Write-Step 'Target'
 Select-PocSubscription
 $outputs = Get-PocOutputs $ResourceGroup
 $cluster = $outputs.aksName
-$namespace = 'container-service'
-$port = 8080
+$namespace = Get-ChartValue 'namespace'
+$port = Get-ChartValue 'port'
 $service = "container-service.$namespace.svc.cluster.local:$port"
 # From mcr.microsoft.com, so the probes do not depend on Docker Hub; it includes curl.
 $probeImage = 'mcr.microsoft.com/azurelinux/base/core:3.0'
@@ -387,7 +387,8 @@ Test-Criterion "The pod sees AGC's mesh identity in X-Forwarded-Client-Cert" {
 }
 
 # AGC refuses with a TLS alert, never with an HTTP response, and the alert differs: a missing
-# certificate and an unknown issuer. Reading the expected one shows what external-service offered.
+# certificate and an unknown issuer. Reading the expected one shows what external-service offered,
+# so nothing else passes. A connection that closed before the alert was read is tried again.
 $rejections = @(
     @{ Mode = 'none'; Alert = 'alert certificate required'; Name = 'No client certificate is rejected by AGC' }
     @{ Mode = 'rogue'; Alert = 'alert unknown ca'; Name = 'A client certificate from a rogue CA is rejected by AGC' }
@@ -395,14 +396,17 @@ $rejections = @(
 foreach ($case in $rejections) {
     Test-Criterion $case.Name {
         if (-not $script:ValidSucceeded) { throw 'Not judged, because the valid certificate did not get through.' }
-        for ($attempt = 1; $attempt -le 8; $attempt++) {
+        for ($attempt = 1; $attempt -le 20; $attempt++) {
             $result = Invoke-TestMode $outputs.externalServiceUrl $case.Mode
-            if ($result.Outcome -ne 'tls-failure') { throw (Format-Result $result) }
-            if ($result.Failure -match $case.Alert) { return "Attempt ${attempt}: $(Format-Result $result)" }
+            if ($result.Outcome -eq 'tls-failure' -and $result.Failure -match $case.Alert) {
+                return "Attempt ${attempt}: $(Format-Result $result)"
+            }
             # On Linux, sending the request can fail on the closed connection before the alert is read.
-            if ($result.Failure -notmatch 'Broken pipe|reset by peer') { throw "Expected '$($case.Alert)'. $(Format-Result $result)" }
+            if ($result.Outcome -ne 'connection-closed' -or $result.Failure -notmatch 'Broken pipe|reset by peer') {
+                throw "Expected a TLS failure with '$($case.Alert)'. $(Format-Result $result)"
+            }
         }
-        throw "Refused every time, but '$($case.Alert)' was never read. $(Format-Result $result)"
+        throw "The connection closed every time before '$($case.Alert)' was read. $(Format-Result $result)"
     }
 }
 
@@ -421,7 +425,10 @@ Test-Criterion 'A request from this machine straight to AGC with a valid client 
 }
 
 Write-Step 'Result'
+# Said here, so that a run without failures is not read as all five done criteria met.
+Write-Host 'NOT CHECKED  The whole environment deploys and tears down by script (done criterion 5)' -ForegroundColor Yellow
+Write-Host '      A running environment cannot show this. It takes teardown.ps1 ending without leftovers, then deploy.ps1 from nothing, then this script (docs\runbook.md, Verify).'
 $failed = @($script:Results | Where-Object { -not $_ }).Count
-Write-Host "$($script:Results.Count - $failed) passed, $failed failed"
+Write-Host "$($script:Results.Count - $failed) passed, $failed failed; done criterion 5 not checked"
 if ($failed -gt 0) { exit 1 }
 exit 0

@@ -5,6 +5,7 @@ param namePrefix string
 param vnetName string
 param agcSubnetName string
 param oidcIssuerUrl string
+param albNamespace string
 param nodeResourceGroupName string
 
 var configurationManagerRoleId = 'fbc52c3f-28ad-4303-a892-8a056630b8f1'
@@ -48,13 +49,13 @@ resource albIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-3
   location: location
 }
 
-// The namespace and service account are the ones the ALB Controller chart creates.
+// The service account is the one the ALB Controller chart creates in its namespace.
 resource albFederation 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2024-11-30' = {
   parent: albIdentity
   name: 'alb-controller'
   properties: {
     issuer: oidcIssuerUrl
-    subject: 'system:serviceaccount:azure-alb-system:alb-controller-sa'
+    subject: 'system:serviceaccount:${albNamespace}:alb-controller-sa'
     audiences: [
       'api://AzureADTokenExchange'
     ]

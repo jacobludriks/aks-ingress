@@ -50,18 +50,13 @@ internal static class ResultPage
         html.Append($"<p>Client certificate: <span id=\"client-certificate-mode\">{ClientCertificateChoice.NameOf(current)}</span></p>");
         html.Append("<nav id=\"modes\">");
         var rest = forwardedQuery.TrimStart('?');
-        foreach (var (mode, label) in new[]
-        {
-            (ClientCertificateMode.Valid, "Valid certificate"),
-            (ClientCertificateMode.None, "No certificate"),
-            (ClientCertificateMode.Rogue, "Rogue-CA certificate"),
-        })
+        foreach (var mode in Enum.GetValues<ClientCertificateMode>())
         {
             // A link that is only a query stays on this path, whatever the path looks like.
             var link = $"?{ClientCertificateChoice.Parameter}={ClientCertificateChoice.NameOf(mode)}"
                 + (rest.Length > 0 ? "&" + rest : "");
             var marker = mode == current ? " aria-current=\"page\"" : "";
-            html.Append($"<a href=\"{Encode(link)}\"{marker}>{label}</a>");
+            html.Append($"<a href=\"{Encode(link)}\"{marker}>{ClientCertificateChoice.LabelOf(mode)}</a>");
         }
 
         html.Append("</nav>");
@@ -77,8 +72,13 @@ internal static class ResultPage
             "external-service refused the target's server certificate and ended the connection."),
         AgcFailureKind.TlsFailure => (
             "tls-failure",
-            "TLS failure: the target was reached but ended the connection without an HTTP response. "
-                + "A refused client certificate appears this way."),
+            "TLS failure: the target was reached, but TLS reported an error instead of an HTTP response. "
+                + "A refused client certificate appears this way; the error below says what it was."),
+        AgcFailureKind.ConnectionClosed => (
+            "connection-closed",
+            "Connection closed: the target was reached, but the connection ended without an HTTP response "
+                + "or a TLS error, so this does not show why. A refused client certificate can end this way "
+                + "when the close overtakes the refusal, and so can any other early close. Reload."),
         _ => (
             "no-response",
             "No usable response: the target was reached, but no complete HTTP response arrived."),

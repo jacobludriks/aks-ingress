@@ -5,8 +5,9 @@ namespace ExternalService;
 
 /// <summary>How the browser's connection reaches external-service.</summary>
 /// <param name="FrontEndSuppliesClientAddress">
-/// True behind a front end such as App Service's, which has already appended the browser's address
-/// (possibly with a port) to X-Forwarded-For. False when browsers connect to external-service directly.
+/// True behind App Service's front end, which has already appended the browser's address (possibly
+/// with a port) to X-Forwarded-For and added headers of its own. False when browsers connect to
+/// external-service directly.
 /// </param>
 internal sealed record EdgeOptions(bool FrontEndSuppliesClientAddress);
 
@@ -23,11 +24,23 @@ internal static class EdgeHeaders
         "TE", "Trailer", "Transfer-Encoding", "Upgrade", "Expect", "Accept-Encoding",
     ];
 
+    // What App Service's front end was seen to add to a request, and the client certificate it adds
+    // when asked to. An edge provider would not receive these from a browser. X-Forwarded-For is
+    // handled separately. AGC sets its own X-Forwarded-Proto.
+    private static readonly string[] AddedByFrontEnd =
+    [
+        "CLIENT-IP", "X-Client-IP", "X-Client-Port", "DISGUISED-HOST", "WAS-DEFAULT-HOSTNAME",
+        "X-SITE-DEPLOYMENT-ID", "X-Original-URL", "X-WAWS-Unencoded-URL", "X-AppService-Proto",
+        "X-Forwarded-Proto", "X-Forwarded-TlsVersion", "X-ARR-LOG-ID", "X-ARR-SSL", "X-ARR-ClientCert",
+        "Max-Forwards",
+    ];
+
     public static IReadOnlyList<KeyValuePair<string, string>> For(HttpContext context, EdgeOptions options)
     {
         var headers = new HeaderDictionary(
             context.Request.Headers.ToDictionary(header => header.Key, header => header.Value, StringComparer.OrdinalIgnoreCase));
-        foreach (var name in NotForwarded.Concat(Entries(headers["Connection"])).ToList())
+        var platform = options.FrontEndSuppliesClientAddress ? AddedByFrontEnd : [];
+        foreach (var name in NotForwarded.Concat(platform).Concat(Entries(headers["Connection"])).ToList())
         {
             headers.Remove(name);
         }
