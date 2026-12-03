@@ -2,10 +2,15 @@
 .SYNOPSIS
 Checks the deployed environment and reports PASS or FAIL for each criterion.
 Exits 1 if anything fails. Creates only short-lived probe pods, which it removes.
+
+.PARAMETER OperatorIpAddress
+The public address this machine browses from, expected as the end user in the forwarding chain.
+Left out, it is asked of https://api.ipify.org.
 #>
 [CmdletBinding()]
 param(
-    [string]$ResourceGroup = 'rg-aks-ingress-poc'
+    [string]$ResourceGroup = 'rg-aks-ingress-poc',
+    [string]$OperatorIpAddress
 )
 
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -88,12 +93,14 @@ function Get-ElementText([string]$Html, [string]$Id) {
 }
 
 # Browses external-service in one certificate test mode and reads what it reports.
-function Invoke-TestMode([string]$ExternalService, [string]$Mode) {
+function Invoke-TestMode([string]$ExternalService, [string]$Mode, [hashtable]$Headers = @{}) {
     Add-Type -AssemblyName System.Net.Http
     $client = New-Object Net.Http.HttpClient
-    $client.Timeout = [TimeSpan]::FromSeconds(60)
+    $client.Timeout = [TimeSpan]::FromSeconds(90)
     try {
-        $response = $client.GetAsync("$ExternalService/?client-certificate=$Mode").GetAwaiter().GetResult()
+        $request = New-Object Net.Http.HttpRequestMessage ([Net.Http.HttpMethod]::Get), "$ExternalService/?client-certificate=$Mode"
+        foreach ($name in $Headers.Keys) { [void]$request.Headers.TryAddWithoutValidation($name, [string]$Headers[$name]) }
+        $response = $client.SendAsync($request).GetAwaiter().GetResult()
         $html = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
         $status = [int]$response.StatusCode
     }
@@ -107,6 +114,40 @@ function Invoke-TestMode([string]$ExternalService, [string]$Mode) {
         Failure   = Get-ElementText $html 'agc-failure'
         Received  = if ($received.Success) { [Net.WebUtility]::HtmlDecode($received.Groups[1].Value) } else { '' }
     }
+}
+
+# The X-Forwarded-For hops the container-service page lists, leftmost first.
+function Get-Hops([string]$Page) {
+    $table = [regex]::Match($Page, 'id="forwarded-for">.*?<tbody>(.*?)</tbody>', 'Singleline')
+    if (-not $table.Success) { throw "The page lists no X-Forwarded-For hops:`n$Page" }
+    foreach ($row in [regex]::Matches($table.Groups[1].Value, '<tr><td>(.*?)</td><td>(.*?)</td></tr>', 'Singleline')) {
+        New-Object psobject -Property @{
+            Address = [Net.WebUtility]::HtmlDecode($row.Groups[1].Value)
+            Label   = [Net.WebUtility]::HtmlDecode($row.Groups[2].Value)
+        }
+    }
+}
+
+# Every address App Service may call out from, not only those it currently uses.
+function Get-OutboundAddresses($WebApp) {
+    return @($WebApp.possibleOutboundIpAddresses -split ',' | Where-Object { $_ } | Sort-Object -Unique)
+}
+
+# Connects over TCP and says what happened: 'connected', 'timed-out' or the socket error.
+function Test-TcpConnect([Net.IPAddress]$Address, [int]$Port, [int]$TimeoutSeconds) {
+    $client = New-Object Net.Sockets.TcpClient
+    try {
+        $attempt = $client.ConnectAsync($Address, $Port)
+        try { if (-not $attempt.Wait([TimeSpan]::FromSeconds($TimeoutSeconds))) { return 'timed-out' } }
+        catch {
+            $failure = $_.Exception.GetBaseException()
+            if ($failure -isnot [Net.Sockets.SocketException]) { throw }
+            if ($failure.SocketErrorCode -eq 'TimedOut') { return 'timed-out' }
+            return [string]$failure.SocketErrorCode
+        }
+        return 'connected'
+    }
+    finally { $client.Close() }
 }
 
 function Format-Result($Result) {
@@ -128,10 +169,10 @@ $probeImage = 'mcr.microsoft.com/azurelinux/base/core:3.0'
 $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $script:PodIp = $null
 $script:PodName = $null
-# Set once the valid certificate has got through: only then does a refusal mean anything.
+$script:WebApp = $null
+# Set once the valid certificate has got through: only then does a refusal or a blocked call mean anything.
 $script:ValidSucceeded = $false
 $script:ValidPage = $null
-$script:NoneFailure = $null
 # The identity of the ALB Controller Service Mesh Extension, under which AGC calls the sidecar.
 $agcMeshIdentity = "spiffe://cluster.local/ns/$($script:AlbNamespace)/sa/alb-controller-istio-extension-sa"
 
@@ -265,48 +306,118 @@ Test-Criterion 'Gateway, HTTPRoute and FrontendTLSPolicy are accepted and progra
     (Wait-AgcConfiguration $ResourceGroup $cluster -Attempts 1 6>$null) -replace "`n", "`n      "
 }
 
-# external-service runs here and calls the real AGC frontend, so that its three test modes are what
-# is judged. The frontend is not yet restricted by source address.
+Write-Step 'external-service on App Service'
+
 $agc = $outputs.agcFrontendFqdn
-try {
-    Invoke-WithLocalExternalService $agc {
-        param($externalService)
 
-        Test-Criterion 'Through AGC with the valid client certificate, the container-service page is returned' {
-            $result = Invoke-TestMode $externalService 'valid'
-            if ($result.Outcome -ne 'http' -or $result.AgcStatus -ne '200') { throw (Format-Result $result) }
-            $pod = Get-ElementText $result.Received 'pod-name'
-            if (-not $pod -or ($script:PodName -and $pod -ne $script:PodName)) { throw "The page names pod '$pod', expected '$($script:PodName)'." }
-            $script:ValidSucceeded = $true
-            $script:ValidPage = $result.Received
-            "HTTP 200 from https://$agc (TLS name $($script:PocHostname)), served by pod $pod; TCP peer $(Get-ElementText $result.Received 'tcp-peer'), X-Forwarded-Proto $(Get-ElementText $result.Received 'x-forwarded-proto')"
-        }
+Test-Criterion 'external-service is HTTPS only and reads its certificates from Key Vault with its managed identity' {
+    $script:WebApp = Invoke-AzJson @('webapp', 'show', '-g', $ResourceGroup, '-n', $outputs.externalServiceName)
+    if (-not $script:WebApp.httpsOnly) { throw 'httpsOnly is not set.' }
+    if (-not $script:WebApp.identity -or -not $script:WebApp.identity.principalId) { throw 'The app has no system-assigned identity.' }
+    if ($script:WebApp.virtualNetworkSubnetId) { throw 'The app has VNet integration.' }
+    $references = @(Get-KeyVaultReferences $script:WebApp.id)
+    $names = @($references | ForEach-Object { $_.name } | Sort-Object) -join ', '
+    $expected = 'Agc__CaCertificatePem, Agc__ClientCertificatePem, Agc__RogueClientCertificatePem'
+    if ($names -ne $expected) { throw "Settings read from Key Vault are '$names', expected '$expected'." }
+    foreach ($reference in $references) {
+        if ($reference.properties.status -ne 'Resolved') { throw "$($reference.name): $($reference.properties.status) $($reference.properties.details)" }
+        if ($reference.properties.identityType -ne 'SystemAssigned') { throw "$($reference.name) is read with identity '$($reference.properties.identityType)'." }
+    }
+    "httpsOnly, system-assigned identity; $names resolved from vault $($references[0].properties.vaultName)"
+}
 
-        Test-Criterion "The pod sees AGC's mesh identity in X-Forwarded-Client-Cert" {
-            if (-not $script:ValidSucceeded) { throw 'No page, because the valid call failed.' }
-            $header = Get-ElementText $script:ValidPage 'x-forwarded-client-cert'
-            if ($header -notmatch [regex]::Escape("URI=$agcMeshIdentity") + '(;|,|$)') { throw "Expected URI=$agcMeshIdentity, got: $header" }
-            $header
+Test-Criterion "The NSG on the AGC subnet admits HTTPS only from external-service's possible outbound addresses" {
+    if (-not $script:WebApp) { throw 'external-service was not found.' }
+    $subnet = Invoke-AzJson @('network', 'vnet', 'subnet', 'show', '-g', $ResourceGroup, '--vnet-name', $outputs.vnetName, '-n', 'agc')
+    if (-not $subnet.PSObject.Properties['networkSecurityGroup'] -or -not $subnet.networkSecurityGroup) { throw 'The AGC subnet has no network security group.' }
+    $nsg = Invoke-AzJson @('network', 'nsg', 'show', '-g', $ResourceGroup, '-n', ($subnet.networkSecurityGroup.id -split '/')[-1])
+    $outboundDenies = @($nsg.securityRules | Where-Object { $_.direction -eq 'Outbound' -and $_.access -eq 'Deny' })
+    if ($outboundDenies.Count -gt 0) { throw "The NSG has outbound deny rules: $(($outboundDenies | ForEach-Object { $_.name }) -join ', ')" }
+    $inbound = @($nsg.securityRules | Where-Object { $_.direction -eq 'Inbound' } | Sort-Object priority)
+    # A rule carries either one source prefix or a list of them, and az may leave the other property out.
+    $sources = foreach ($rule in $inbound) {
+        $values = foreach ($name in 'sourceAddressPrefix', 'sourceAddressPrefixes') {
+            if ($rule.PSObject.Properties[$name]) { $rule.$name }
         }
+        (@($values | Where-Object { $_ }) | Sort-Object -Unique) -join ', '
+    }
+    $sources = @($sources)
+    $summary = (0..($inbound.Count - 1) | ForEach-Object {
+        "$($inbound[$_].priority) $($inbound[$_].access) $($inbound[$_].protocol) from $($sources[$_]) to port $($inbound[$_].destinationPortRange)"
+    }) -join "`n"
+    if ($inbound.Count -ne 3) { throw "Expected three inbound rules, found $($inbound.Count):`n$summary" }
+    $https, $balancer, $deny = $inbound
+    if ($https.access -ne 'Allow' -or $https.protocol -ne 'Tcp' -or $https.destinationPortRange -ne '443') { throw "The first rule is not an allow of TCP 443:`n$summary" }
+    $allowed = $sources[0]
+    $outbound = @(Get-OutboundAddresses $script:WebApp)
+    if ($allowed -ne ($outbound -join ', ')) { throw "The allowlist differs from the app's possible outbound addresses.`nAllowed : $allowed`nApp     : $($outbound -join ', ')" }
+    if ($balancer.access -ne 'Allow' -or $sources[1] -ne 'AzureLoadBalancer') { throw "The second rule does not allow AzureLoadBalancer:`n$summary" }
+    if ($deny.access -ne 'Deny' -or $sources[2] -ne '*' -or $deny.protocol -ne '*' -or $deny.destinationPortRange -ne '*') { throw "The last rule does not deny everything else:`n$summary" }
+    "$($nsg.name): TCP 443 from $($outbound.Count) addresses, AzureLoadBalancer, all other inbound denied, no outbound deny rule"
+}
 
-        foreach ($case in @(@('none', 'No client certificate is rejected by AGC'), @('rogue', 'A client certificate from a rogue CA is rejected by AGC'))) {
-            $mode = $case[0]
-            Test-Criterion $case[1] {
-                if (-not $script:ValidSucceeded) { throw 'Not judged, because the valid certificate did not get through.' }
-                $result = Invoke-TestMode $externalService $mode
-                # AGC refuses with a TLS alert, never with an HTTP response.
-                if ($result.Outcome -ne 'tls-failure') { throw (Format-Result $result) }
-                if ($mode -eq 'none') { $script:NoneFailure = $result.Failure }
-                # AGC refuses an unknown issuer differently from a missing certificate, so the same
-                # failure would mean the rogue certificate was never offered.
-                elseif ($result.Failure -eq $script:NoneFailure) { throw "AGC answered as it does when no certificate is offered. $(Format-Result $result)" }
-                Format-Result $result
-            }
+Test-Criterion 'A request through external-service succeeds and shows the full client chain' {
+    if (-not $script:WebApp) { throw 'external-service was not found.' }
+    $operator = $OperatorIpAddress
+    if (-not $operator) { $operator = ([string](Invoke-RestMethod 'https://api.ipify.org' -TimeoutSec 30)).Trim() }
+    # Documentation addresses that the browser tries to pass off as part of the route.
+    $result = Invoke-TestMode $outputs.externalServiceUrl 'valid' @{ 'X-Forwarded-For' = '192.0.2.1'; 'True-Client-IP' = '192.0.2.2' }
+    if ($result.Outcome -ne 'http' -or $result.AgcStatus -ne '200') { throw (Format-Result $result) }
+    $pod = Get-ElementText $result.Received 'pod-name'
+    if (-not $pod -or ($script:PodName -and $pod -ne $script:PodName)) { throw "The page names pod '$pod', expected '$($script:PodName)'." }
+    $script:ValidSucceeded = $true
+    $script:ValidPage = $result.Received
+
+    $hops = @(Get-Hops $result.Received)
+    $route = ($hops | ForEach-Object { "$($_.Address)  $($_.Label)" }) -join "`n      "
+    if ($hops.Count -ne 3) { throw "Expected three hops (supplied by the browser, end user, external-service):`n      $route" }
+    if ($hops[0].Address -ne '192.0.2.1' -or $hops[0].Label -notmatch '^Untrusted') { throw "The address the browser supplied is not shown as untrusted:`n      $route" }
+    if ($hops[1].Address -ne $operator -or $hops[1].Label -notmatch '^End user') { throw "Expected this machine ($operator) as the end user:`n      $route" }
+    if ((Get-OutboundAddresses $script:WebApp) -notcontains $hops[2].Address -or $hops[2].Label -notmatch '^external-service outbound') { throw "The rightmost hop is not an outbound address of external-service:`n      $route" }
+    $trueClient = Get-ElementText $result.Received 'true-client-ip'
+    if ($trueClient -ne $operator) { throw "True-Client-IP is '$trueClient', expected '$operator'." }
+    "HTTP 200 from $($outputs.externalServiceUrl), served by pod $pod; TCP peer $(Get-ElementText $result.Received 'tcp-peer'), X-Forwarded-Proto $(Get-ElementText $result.Received 'x-forwarded-proto'), True-Client-IP $trueClient`n      $route"
+}
+
+Test-Criterion "The pod sees AGC's mesh identity in X-Forwarded-Client-Cert" {
+    if (-not $script:ValidSucceeded) { throw 'No page, because the valid call failed.' }
+    $header = Get-ElementText $script:ValidPage 'x-forwarded-client-cert'
+    if ($header -notmatch [regex]::Escape("URI=$agcMeshIdentity") + '(;|,|$)') { throw "Expected URI=$agcMeshIdentity, got: $header" }
+    $header
+}
+
+# AGC refuses with a TLS alert, never with an HTTP response, and the alert differs: a missing
+# certificate and an unknown issuer. Reading the expected one shows what external-service offered.
+$rejections = @(
+    @{ Mode = 'none'; Alert = 'alert certificate required'; Name = 'No client certificate is rejected by AGC' }
+    @{ Mode = 'rogue'; Alert = 'alert unknown ca'; Name = 'A client certificate from a rogue CA is rejected by AGC' }
+)
+foreach ($case in $rejections) {
+    Test-Criterion $case.Name {
+        if (-not $script:ValidSucceeded) { throw 'Not judged, because the valid certificate did not get through.' }
+        for ($attempt = 1; $attempt -le 8; $attempt++) {
+            $result = Invoke-TestMode $outputs.externalServiceUrl $case.Mode
+            if ($result.Outcome -ne 'tls-failure') { throw (Format-Result $result) }
+            if ($result.Failure -match $case.Alert) { return "Attempt ${attempt}: $(Format-Result $result)" }
+            # On Linux, sending the request can fail on the closed connection before the alert is read.
+            if ($result.Failure -notmatch 'Broken pipe|reset by peer') { throw "Expected '$($case.Alert)'. $(Format-Result $result)" }
         }
+        throw "Refused every time, but '$($case.Alert)' was never read. $(Format-Result $result)"
     }
 }
-catch {
-    Test-Criterion "external-service can be run against https://$agc" { throw $_ }
+
+# external-service runs on this machine for this one: the same code, the valid client certificate and
+# the same AGC frontend, from a source address the NSG does not list.
+Test-Criterion 'A request from this machine straight to AGC with a valid client certificate is blocked' {
+    # Without a success through external-service in this run, silence would not show who is refused.
+    if (-not $script:ValidSucceeded) { throw 'Not judged, because the request through external-service did not succeed.' }
+    $address = @([Net.Dns]::GetHostAddresses($agc) | Where-Object { $_.AddressFamily -eq 'InterNetwork' })[0]
+    # A dropped packet leaves the connection attempt unanswered; a refusal or reset would be something else.
+    $connect = Test-TcpConnect $address 443 20
+    if ($connect -ne 'timed-out') { throw "TCP connect to $agc ($address) port 443 gave '$connect', expected no answer." }
+    $result = Invoke-WithLocalExternalService $agc { param($externalService) Invoke-TestMode $externalService 'valid' }
+    if ($result.Outcome -ne 'unreachable') { throw (Format-Result $result) }
+    "TCP connect to $agc ($address) port 443 unanswered after 20 s; $(Format-Result $result)"
 }
 
 Write-Step 'Result'

@@ -1,6 +1,7 @@
 // New VNet with NAT gateway egress for the cluster nodes. No outbound deny rules.
 param location string
 param namePrefix string
+param agcSubnetNsgId string
 
 var nodeSubnetName = 'aks-nodes'
 var agcSubnetName = 'agc'
@@ -57,6 +58,9 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-07-01' = {
         name: agcSubnetName
         properties: {
           addressPrefix: '10.0.4.0/24'
+          networkSecurityGroup: {
+            id: agcSubnetNsgId
+          }
           delegations: [
             {
               name: 'agc'

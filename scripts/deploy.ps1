@@ -1,8 +1,14 @@
 <#
 .SYNOPSIS
-Deploys the PoC: certificates, Azure resources (Bicep), the container-service image (az acr build),
-and, inside the private cluster with `az aks command invoke`, the ALB Controller, its Service Mesh
-Extension, the container-service chart and the two TLS Secrets AGC uses. Safe to run again.
+Deploys the PoC: certificates, Azure resources (Bicep, including external-service's App Service, its
+Key Vault and the NSG that admits only its outbound addresses to AGC), the container-service image
+(az acr build), inside the private cluster with `az aks command invoke` the ALB Controller, its
+Service Mesh Extension, the container-service chart and the two TLS Secrets AGC uses, and the
+external-service code. Safe to run again.
+
+.PARAMETER OperatorIpAddress
+Limits browsing to external-service to this public IPv4 address. Left out, anyone may browse to it;
+a later run without it opens it again.
 
 .PARAMETER ConfirmSubscriptionId
 Skips the prompt. Must be exactly the id of the subscription az is currently set to.
@@ -12,21 +18,30 @@ param(
     [string]$ResourceGroup = 'rg-aks-ingress-poc',
     [string]$Location = 'australiaeast',
     [string]$IstioRevision = 'asm-1-30',
+    [string]$OperatorIpAddress,
     [string]$ConfirmSubscriptionId
 )
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 
+if ($OperatorIpAddress) {
+    $parsed = $null
+    if (-not [Net.IPAddress]::TryParse($OperatorIpAddress, [ref]$parsed) -or $parsed.ToString() -ne $OperatorIpAddress -or
+        $parsed.AddressFamily -ne 'InterNetwork') {
+        throw "-OperatorIpAddress '$OperatorIpAddress' is not an IPv4 address."
+    }
+}
+
 Write-Step 'Target'
 Select-PocSubscription -RequireConfirmation -ConfirmSubscriptionId $ConfirmSubscriptionId `
-    -Action "This creates billable resources in resource group '$ResourceGroup' ($Location), including a private AKS cluster with two Standard_D4s_v5 nodes."
+    -Action "This creates billable resources in resource group '$ResourceGroup' ($Location), including a private AKS cluster with two Standard_D4s_v5 nodes, Application Gateway for Containers, an App Service B1 plan and a Key Vault."
 
 Write-Step 'Checks'
 $groupExists = Test-ResourceGroup $ResourceGroup
 if ($groupExists) { Assert-PocResourceGroup $ResourceGroup }
 
 foreach ($provider in 'Microsoft.ContainerService', 'Microsoft.ContainerRegistry', 'Microsoft.Network', 'Microsoft.ManagedIdentity',
-    'Microsoft.ServiceNetworking', 'Microsoft.NetworkFunction') {
+    'Microsoft.ServiceNetworking', 'Microsoft.NetworkFunction', 'Microsoft.Web', 'Microsoft.KeyVault') {
     $state = (Invoke-Az @('provider', 'show', '-n', $provider, '--query', 'registrationState', '-o', 'tsv')).Trim()
     if ($state -ne 'Registered') {
         Write-Host "Registering resource provider $provider in the subscription"
@@ -48,9 +63,27 @@ if (-not $groupExists) {
 }
 
 Write-Step 'Azure resources (Bicep; a new environment takes around 15 minutes)'
-Invoke-Az @('deployment', 'group', 'create', '-g', $ResourceGroup, '-n', $script:DeploymentName,
-    '--template-file', (Join-Path $script:RepoRoot 'infra\main.bicep'),
-    '--parameters', "location=$Location", "istioRevision=$IstioRevision", '-o', 'none') | Out-Null
+# The certificates for Key Vault go in a parameters file, so that no key appears on a command line.
+$secrets = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-parameters-' + [Guid]::NewGuid().ToString('N') + '.json')
+$read = { param($name) [IO.File]::ReadAllText((Join-Path $script:CertificateDirectory $name)) }
+try {
+    $parameters = @{
+        '$schema'      = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'
+        contentVersion = '1.0.0.0'
+        parameters     = @{
+            clientCertificatePem      = @{ value = & $read 'client.pem' }
+            rogueClientCertificatePem = @{ value = & $read 'rogue-client.pem' }
+            caCertificatePem          = @{ value = & $read 'ca.crt' }
+        }
+    }
+    [IO.File]::WriteAllText($secrets, ($parameters | ConvertTo-Json -Depth 5))
+    Invoke-Az @('deployment', 'group', 'create', '-g', $ResourceGroup, '-n', $script:DeploymentName,
+        '--template-file', (Join-Path $script:RepoRoot 'infra\main.bicep'),
+        '--parameters', "@$secrets",
+        '--parameters', "location=$Location", "istioRevision=$IstioRevision", "agcHostname=$($script:PocHostname)",
+        "operatorIpAddress=$OperatorIpAddress", '-o', 'none') | Out-Null
+}
+finally { Remove-Item -Force $secrets -ErrorAction SilentlyContinue }
 $outputs = Get-PocOutputs $ResourceGroup
 
 Write-Step 'container-service image (az acr build)'
@@ -144,10 +177,46 @@ finally { Remove-Item -Force $values }
 Write-Step 'Waiting for AGC to take up the configuration'
 Wait-AgcConfiguration $ResourceGroup $outputs.aksName | Out-Null
 
+Write-Step 'external-service: certificates from Key Vault'
+$app = Invoke-AzJson @('webapp', 'show', '-g', $ResourceGroup, '-n', $outputs.externalServiceName)
+# The app's role on the vault can take a few minutes to take effect; until then it is asked to retry.
+for ($attempt = 1; ; $attempt++) {
+    $references = @(Get-KeyVaultReferences $app.id)
+    $unresolved = @($references | Where-Object { $_.properties.status -ne 'Resolved' })
+    if ($references.Count -eq 3 -and $unresolved.Count -eq 0) { break }
+    $state = ($unresolved | ForEach-Object { "$($_.name): $($_.properties.status) $($_.properties.details)" }) -join "`n"
+    if ($attempt -ge 20) { throw "App Service has not read the certificates from Key Vault:`n$state" }
+    Write-Host "Waiting for App Service to read the certificates.`n$state"
+    Start-Sleep -Seconds 30
+    Invoke-Az @('rest', '--method', 'post', '--url', "https://management.azure.com$($app.id)/config/configreferences/appsettings/refresh?api-version=2022-03-01", '-o', 'none') | Out-Null
+}
+Write-Host 'The three certificate settings are resolved.'
+
+Write-Step 'external-service code (dotnet publish, zip deploy)'
+$work = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-package-' + [Guid]::NewGuid().ToString('N'))
+try {
+    $published = Join-Path $work 'app'
+    Invoke-Native 'dotnet' @('publish', (Join-Path $script:RepoRoot 'src\external-service'), '-c', 'Release',
+        '-p:UseAppHost=false', '-o', $published, '--nologo', '-v', 'quiet') | Out-Null
+    $package = Join-Path $work 'external-service.zip'
+    New-ZipPackage $published $package
+    # No runtime status tracking: it has reported a failed start for a site that did start. The next
+    # step judges the app by what it answers.
+    Invoke-Az @('webapp', 'deploy', '-g', $ResourceGroup, '-n', $outputs.externalServiceName,
+        '--src-path', $package, '--type', 'zip', '--track-status', 'false', '-o', 'none') | Out-Null
+}
+finally { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
+
+Write-Step 'Waiting for external-service to reach container-service through AGC'
+Wait-ExternalService $outputs.externalServiceUrl
+
 Write-Step 'Deployed'
 Write-Host "Resource group : $ResourceGroup"
 Write-Host "Cluster        : $($outputs.aksName)"
 Write-Host "Registry       : $($outputs.registryLoginServer)"
-Write-Host "AGC frontend   : $($outputs.agcFrontendFqdn) (TLS name $($script:PocHostname), client certificate required)"
+Write-Host "AGC frontend   : $($outputs.agcFrontendFqdn) (TLS name $($script:PocHostname), client certificate required, from external-service only)"
+Write-Host "Key Vault      : $($outputs.keyVaultName)"
+$access = if ($OperatorIpAddress) { "only from $OperatorIpAddress" } else { 'open to anyone' }
+Write-Host "external-service: $($outputs.externalServiceUrl) ($access)"
 Write-Host "Certificates   : $($script:CertificateDirectory)"
 Write-Host "Next           : .\scripts\verify.ps1 -ResourceGroup $ResourceGroup"
