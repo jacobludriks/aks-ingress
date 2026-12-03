@@ -38,23 +38,24 @@ public class TargetConnectionTests
 
     [Theory]
     [MemberData(nameof(FailedHandshakes))]
-    public async Task The_call_fails_unless_both_certificates_check_out(LocalPathOptions options)
+    public async Task The_call_fails_unless_both_certificates_check_out(LocalPathOptions options, string outcome)
     {
         await using var path = await LocalPathHarness.StartAsync(options);
 
         var page = await path.BrowseAsync();
 
         Assert.Equal(HttpStatusCode.BadGateway, page.Status);
+        Assert.Equal(outcome, page.Outcome);
         Assert.Null(page.External.QuerySelector("iframe#received"));
         Assert.StartsWith("No response from the target:", page.External.GetElementById("agc-failure")?.TextContent);
     }
 
-    public static TheoryData<LocalPathOptions> FailedHandshakes => new()
+    public static TheoryData<LocalPathOptions, string> FailedHandshakes => new()
     {
         // AGC's certificate must come from the private CA and name the configured hostname.
-        new LocalPathOptions { AgcCertificateFromUntrustedCa = true },
-        new LocalPathOptions { AgcCertificateName = "someone-else.poc.test" },
+        { new LocalPathOptions { AgcCertificateFromUntrustedCa = true }, "server-certificate-refused" },
+        { new LocalPathOptions { AgcCertificateName = "someone-else.poc.test" }, "server-certificate-refused" },
         // AGC must accept the client certificate external-service presents.
-        new LocalPathOptions { ClientCertificateFromUntrustedCa = true },
+        { new LocalPathOptions { ClientCertificateFromUntrustedCa = true }, "tls-failure" },
     };
 }

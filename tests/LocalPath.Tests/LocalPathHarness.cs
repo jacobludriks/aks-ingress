@@ -22,6 +22,9 @@ public sealed class LocalPathHarness : IAsyncDisposable
 
     private readonly List<IAsyncDisposable> _servers = [];
 
+    /// <summary>Holds the port of a target that is not the fake AGC: refusing, or accepting and silent.</summary>
+    private Socket? _deadTarget;
+
     private LocalPathHarness()
     {
     }
@@ -52,7 +55,8 @@ public sealed class LocalPathHarness : IAsyncDisposable
             Hostname,
             serverPki.IssueServer(options.AgcCertificateName ?? Hostname),
             pki.CaCertificate,
-            options.ForwardedForFromAgc);
+            options.ForwardedForFromAgc,
+            options.AgcRefusesClientCertificatesWithHttp400);
         harness._servers.Add(agc);
         harness.AgcPort = agc.Port;
 
@@ -60,9 +64,11 @@ public sealed class LocalPathHarness : IAsyncDisposable
         var externalService = await harness.StartAsync(ExternalServiceApp.Build(
         [
             "--urls=http://127.0.0.1:0",
-            $"--Agc:Address=https://127.0.0.1:{agc.Port}",
+            $"--Agc:Address={harness.TargetAddress(options)}",
             $"--Agc:Hostname={Hostname}",
             $"--Agc:ClientCertificatePem={clientPki.IssueClientPem("external-service")}",
+            $"--Agc:RogueClientCertificatePem={otherPki.IssueClientPem("rogue-external-service")}",
+            $"--Agc:TimeoutSeconds={(options.AgcNeverAnswers ? 2 : 20)}",
             $"--Agc:CaCertificatePem={pki.CaPem}",
             $"--Edge:FrontEndSuppliesClientAddress={options.FrontEndSuppliesClientAddress}",
             "--Logging:LogLevel:Default=Warning",
@@ -83,6 +89,31 @@ public sealed class LocalPathHarness : IAsyncDisposable
 
         using var response = await Browser.SendAsync(request);
         return ProxiedPage.Parse(response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private string TargetAddress(LocalPathOptions options)
+    {
+        if (options.Unreachable == UnreachableTarget.UnknownName)
+        {
+            // .invalid is reserved and never resolves.
+            return "https://no-such-target.invalid";
+        }
+
+        if (options.Unreachable is null && !options.AgcNeverAnswers)
+        {
+            return $"https://127.0.0.1:{AgcPort}";
+        }
+
+        // A bound socket refuses connections until it listens. A listening one that nobody accepts from
+        // completes the TCP handshake and then says nothing.
+        _deadTarget = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        _deadTarget.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        if (options.AgcNeverAnswers)
+        {
+            _deadTarget.Listen();
+        }
+
+        return $"https://127.0.0.1:{((IPEndPoint)_deadTarget.LocalEndPoint!).Port}";
     }
 
     private async Task<Uri> StartAsync(WebApplication app)
@@ -111,6 +142,7 @@ public sealed class LocalPathHarness : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Browser?.Dispose();
+        _deadTarget?.Dispose();
         for (var i = _servers.Count - 1; i >= 0; i--)
         {
             await _servers[i].DisposeAsync();
@@ -127,6 +159,16 @@ public sealed record LocalPathOptions
 
     /// <summary>Replaces the X-Forwarded-For chain the fake AGC forwards. Empty removes the header.</summary>
     public string? ForwardedForFromAgc { get; init; }
+
+    public bool AgcRefusesClientCertificatesWithHttp400 { get; init; }
+    public bool AgcNeverAnswers { get; init; }
+    public UnreachableTarget? Unreachable { get; init; }
+}
+
+public enum UnreachableTarget
+{
+    ConnectionRefused,
+    UnknownName,
 }
 
 /// <summary>The HTML external-service returned, with the embedded container-service page.</summary>
@@ -138,6 +180,14 @@ public sealed record ProxiedPage(HttpStatusCode Status, string Html, IHtmlDocume
     public string ReceivedHtml =>
         External.QuerySelector("iframe#received")?.GetAttribute("srcdoc")
         ?? throw new Xunit.Sdk.XunitException($"No container-service page in ({(int)Status}):\n{Html}");
+
+    /// <summary>The client certificate test mode external-service says it used.</summary>
+    public string Mode => ExternalText("client-certificate-mode");
+
+    /// <summary>The kind of outcome external-service reports for its call to the target.</summary>
+    public string? Outcome => External.GetElementById("outcome")?.GetAttribute("data-outcome");
+
+    public string ExternalText(string id) => Text(External, id, Html);
 
     public IHtmlDocument Received => new HtmlParser().ParseDocument(ReceivedHtml);
 
@@ -159,7 +209,9 @@ public sealed record ProxiedPage(HttpStatusCode Status, string Html, IHtmlDocume
         .Select(row => (row.Children[0].TextContent, row.Children[1].TextContent))
         .ToArray();
 
-    public string ReceivedText(string id) =>
-        Received.GetElementById(id)?.TextContent.Trim()
-        ?? throw new Xunit.Sdk.XunitException($"No element '{id}' in:\n{ReceivedHtml}");
+    public string ReceivedText(string id) => Text(Received, id, ReceivedHtml);
+
+    private static string Text(IHtmlDocument document, string id, string html) =>
+        document.GetElementById(id)?.TextContent.Trim()
+        ?? throw new Xunit.Sdk.XunitException($"No element '{id}' in:\n{html}");
 }
