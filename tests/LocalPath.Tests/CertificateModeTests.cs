@@ -150,7 +150,7 @@ public class CertificateModeTests
         var page = await path.BrowseAsync(
             new Uri(path.ExternalServiceAddress, "/").AbsoluteUri.TrimEnd('/') + "//elsewhere.example?q=1&client-certificate=none");
 
-        var links = page.External.QuerySelectorAll("#modes a").Select(a => a.GetAttribute("href")).ToArray();
+        var links = page.External.QuerySelectorAll("#modes a").Select(a => a.GetAttribute("href")!).ToArray();
         // Query-only links, so choosing a mode cannot leave external-service.
         Assert.Equal(
             ["?client-certificate=valid&q=1", "?client-certificate=none&q=1", "?client-certificate=rogue&q=1"],
