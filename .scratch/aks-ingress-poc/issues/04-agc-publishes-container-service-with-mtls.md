@@ -6,7 +6,7 @@ The frontend is reachable from any IP until ticket 05 adds the source restrictio
 
 **Blocked by:** 03 (container-service running in the private mesh)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] A script generates the private CA, server certificate for the made-up hostname, client certificate, and a rogue CA with its own client certificate, without writing anything sensitive into source control
 - [x] Bicep creates the AGC resource, public frontend, delegated subnet association and ALB Controller identity

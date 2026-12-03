@@ -6,7 +6,7 @@ Test the source restriction as soon as external-service reaches AGC: the documen
 
 **Blocked by:** 02 (Certificate test modes), 04 (AGC publishes container-service with mTLS)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] external-service is deployed as published code to Linux App Service `B1`, HTTPS only, with no VNet integration and no sign-in
 - [x] Its certificates are read from a public-network Key Vault using its managed identity and RBAC

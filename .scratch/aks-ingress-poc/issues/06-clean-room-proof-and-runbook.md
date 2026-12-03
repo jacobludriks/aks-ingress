@@ -4,7 +4,7 @@
 
 **Blocked by:** 05 (external-service on App Service reaches AGC, and only it can)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] One deploy run from an empty resource group produces a working path with no manual steps beyond login and confirmation
 - [x] One verify run reports pass for every done criterion in the spec
