@@ -39,7 +39,7 @@ The three Azure scripts take `-ResourceGroup` (default `rg-aks-ingress-poc`). `d
 `deploy.ps1` ends by printing the URL (`https://app-aks-ingress-poc-<suffix>.azurewebsites.net`, also
 deployment output `externalServiceUrl`). Browse to it; the links on the page select the certificate
 test mode. It is open to anyone unless deployed with
-`.scriptsdeploy.ps1 -OperatorIpAddress <your public IPv4>`; a later run without the parameter opens
+`.\scripts\deploy.ps1 -OperatorIpAddress <your public IPv4>`; a later run without the parameter opens
 it again.
 
 AGC admits HTTPS only from external-service's possible outbound addresses: an NSG on its subnet,
