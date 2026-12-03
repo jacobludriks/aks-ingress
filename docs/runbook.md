@@ -107,7 +107,9 @@ itself.
 
 It is safe to run again, both after a failure and over a working environment. A run over a working
 environment replaces the container-service pod, rewrites external-service and its settings, and adds
-a new version of each Key Vault secret.
+a new version of each Key Vault secret. Over a working environment the previous external-service code
+can still be answering for a short while after the script ends, because its last step only waits for
+a page that came back through AGC.
 
 Resource names carry a suffix derived from the resource group's id, so a redeployment into a group of
 the same name in the same subscription reuses them. The AGC frontend name (FQDN) also came back
@@ -149,8 +151,9 @@ these names is dropped with them. AGC sets `X-Forwarded-Proto` itself.
 | `no-response` | connected, but no complete response arrived in time |
 
 On App Service the text of a rejection ends in `tlsv13 alert certificate required` (`none`) or
-`tlsv1 alert unknown ca` (`rogue`). Now and then the outcome is `connection-closed` with `Broken pipe`
-instead, when sending the request loses the race with AGC closing the connection. Reload.
+`tlsv1 alert unknown ca` (`rogue`). Often (in one sample, 6 of 20 calls for `none` and 15 of 25 for
+`rogue`) the outcome is instead `connection-closed` with `Broken pipe`, when sending the request loses
+the race with AGC closing the connection. Reload.
 
 ## Verify
 

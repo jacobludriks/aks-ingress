@@ -396,7 +396,7 @@ $rejections = @(
 foreach ($case in $rejections) {
     Test-Criterion $case.Name {
         if (-not $script:ValidSucceeded) { throw 'Not judged, because the valid certificate did not get through.' }
-        for ($attempt = 1; $attempt -le 8; $attempt++) {
+        for ($attempt = 1; $attempt -le 20; $attempt++) {
             $result = Invoke-TestMode $outputs.externalServiceUrl $case.Mode
             if ($result.Outcome -eq 'tls-failure' -and $result.Failure -match $case.Alert) {
                 return "Attempt ${attempt}: $(Format-Result $result)"
