@@ -89,6 +89,23 @@ function Assert-PocResourceGroup([string]$Name) {
     }
 }
 
+# Deletes the cluster, trying again when Azure refuses. It does so while a rolling upgrade that the
+# platform itself started (seen: "VM Agent Rolling Upgrade") is working through the node scale set.
+function Remove-PocCluster([string]$ResourceGroup, [string]$Name, [int]$Attempts = 6, [int]$PauseSeconds = 300) {
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Invoke-Az @('aks', 'delete', '-g', $ResourceGroup, '-n', $Name, '--yes') | Out-Null
+            return
+        }
+        catch {
+            if (@(Invoke-AzJson @('aks', 'list', '-g', $ResourceGroup) | ForEach-Object { $_ } | Where-Object { $_.name -eq $Name }).Count -eq 0) { return }
+            if ($attempt -ge $Attempts) { throw }
+            Write-Host "Attempt $attempt of $Attempts to delete the cluster failed (az's reason is above). Trying again in $PauseSeconds seconds."
+            Start-Sleep -Seconds $PauseSeconds
+        }
+    }
+}
+
 function Get-PocOutputs([string]$ResourceGroup) {
     $deployment = Invoke-AzJson @('deployment', 'group', 'show', '-g', $ResourceGroup, '-n', $script:DeploymentName)
     $outputs = @{}

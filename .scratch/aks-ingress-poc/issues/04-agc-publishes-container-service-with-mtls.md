@@ -15,7 +15,7 @@ The frontend is reachable from any IP until ticket 05 adds the source restrictio
 - [x] The returned page shows `X-Forwarded-Client-Cert` with AGC's mesh identity
 - [x] The verify script reports pass or fail for: valid certificate succeeds, no certificate rejected, rogue-CA certificate rejected
 - [x] The way AGC signals a rejection (TLS failure or HTTP status) is recorded under Comments, and the fake AGC and test modes' expectations are adjusted if they differ
-- [ ] Teardown covers everything added
+- [x] Teardown covers everything added
 
 ## Comments
 
@@ -70,3 +70,7 @@ Always during TLS, never with an HTTP status.
 - `Wait-AgcConfiguration` reports the `Gateway`, `HTTPRoute` and `FrontendTLSPolicy` conditions; the policy has `Accepted` and `ResolvedRefs`, no `Programmed`.
 - `verify.ps1` builds external-service, so it needs the .NET SDK and NuGet access.
 - A redeploy over a running environment replaces the container-service pod (new image tag).
+
+### Teardown proven (ticket 06, 2026-12-03)
+
+`teardown.ps1` removed the AGC association, frontend and resource, the ALB identity and its role assignments, and the generated certificates; the following deployment from nothing passed `verify.ps1`. Details in ticket 06.

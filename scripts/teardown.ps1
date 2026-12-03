@@ -65,7 +65,7 @@ if ($groupExists) {
     # The cluster goes first, while its identity still has the role it needs on the subnet.
     foreach ($cluster in @(Invoke-AzJson @('aks', 'list', '-g', $ResourceGroup) | ForEach-Object { $_ })) {
         Write-Step "Deleting cluster $($cluster.name)"
-        Invoke-Az @('aks', 'delete', '-g', $ResourceGroup, '-n', $cluster.name, '--yes') | Out-Null
+        Remove-PocCluster $ResourceGroup $cluster.name
     }
 
     # Application Gateway for Containers goes before the VNet its association sits in: first the
