@@ -6,7 +6,7 @@ Needs the user to run `az login` and confirm the subscription before anything bi
 
 **Blocked by:** 01 (Local path shows the client connection)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Azure resources are defined in Bicep, matching the platform and network decisions in the spec
 - [x] The deploy script shows the target subscription and asks for confirmation before creating anything
