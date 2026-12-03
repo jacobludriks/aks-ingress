@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (Local path shows the client connection)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Three selectable modes: valid, no certificate, rogue CA
 - [x] Each mode reports the outcome, whether that is an HTTP status or a TLS failure
