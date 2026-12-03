@@ -1,0 +1,21 @@
+# Build output
+bin/
+obj/
+publish/
+artifacts/
+TestResults/
+.vs/
+*.user
+
+# Certificates and private keys
+certs/
+*.pem
+*.key
+*.crt
+*.cer
+*.der
+*.csr
+*.srl
+*.pfx
+*.p12
+*.jks
