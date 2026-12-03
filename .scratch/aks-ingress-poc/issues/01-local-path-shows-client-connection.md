@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Both services are .NET 10, and the repo is under git with certificates and private keys ignored
 - [x] The container-service page shows TCP peer address, `X-Forwarded-For` hops, `True-Client-IP`, `X-Forwarded-Proto`, `X-Request-Id`, `X-Forwarded-Client-Cert`, all raw headers and pod name
