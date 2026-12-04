@@ -59,7 +59,7 @@ public class TargetConnectionTests
         Assert.Equal(HttpStatusCode.BadGateway, page.Status);
         Assert.Equal(outcome, page.Outcome);
         Assert.Null(page.External.QuerySelector("iframe#received"));
-        Assert.StartsWith("No response from the target:", page.External.GetElementById("agc-failure")?.TextContent);
+        Assert.StartsWith("No response from the target:", page.External.GetElementById("origin-failure")?.TextContent);
     }
 
     public static TheoryData<LocalPathOptions, string> FailedHandshakes => new()

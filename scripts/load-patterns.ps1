@@ -12,6 +12,16 @@
 #                             settings of what is in front of the cluster
 # Every origin gateway is called with the edge client certificate and verified against the private CA.
 
+# The capacity settings of the Application Gateway that patterns 2 and 3 share.
+function Get-AppGatewayCapacity([string]$ResourceGroup, [hashtable]$Outputs) {
+    $gateway = Invoke-AzJson @('network', 'application-gateway', 'show', '-g', $ResourceGroup, '-n', $Outputs.appGatewayName)
+    return [ordered]@{
+        applicationGatewaySku = $gateway.sku.name
+        autoscaleMinInstances = $gateway.autoscaleConfiguration.minCapacity
+        autoscaleMaxInstances = $gateway.autoscaleConfiguration.maxCapacity
+    }
+}
+
 function Get-LoadPatterns([hashtable]$Outputs) {
     return @{
         1 = @{
@@ -35,12 +45,7 @@ function Get-LoadPatterns([hashtable]$Outputs) {
             Namespaces        = @((Get-ChartValue 'namespace'), (Get-ChartValue 'ingressNamespace'))
             GetOriginCapacity = {
                 param($ResourceGroup, $Outputs)
-                $gateway = Invoke-AzJson @('network', 'application-gateway', 'show', '-g', $ResourceGroup, '-n', $Outputs.appGatewayName)
-                [ordered]@{
-                    applicationGatewaySku  = $gateway.sku.name
-                    autoscaleMinInstances  = $gateway.autoscaleConfiguration.minCapacity
-                    autoscaleMaxInstances  = $gateway.autoscaleConfiguration.maxCapacity
-                }
+                Get-AppGatewayCapacity $ResourceGroup $Outputs
             }
         }
         3 = @{
@@ -53,16 +58,12 @@ function Get-LoadPatterns([hashtable]$Outputs) {
             Namespaces        = @((Get-ChartValue 'namespace'), (Get-ChartValue 'ingressNamespace'))
             GetOriginCapacity = {
                 param($ResourceGroup, $Outputs)
-                $gateway = Invoke-AzJson @('network', 'application-gateway', 'show', '-g', $ResourceGroup, '-n', $Outputs.appGatewayName)
+                $capacity = Get-AppGatewayCapacity $ResourceGroup $Outputs
                 $apim = Invoke-AzJson @('resource', 'show', '-g', $ResourceGroup, '-n', $Outputs.apimName,
-                    '--resource-type', 'Microsoft.ApiManagement/service', '--api-version', '2024-05-01')
-                [ordered]@{
-                    applicationGatewaySku  = $gateway.sku.name
-                    autoscaleMinInstances  = $gateway.autoscaleConfiguration.minCapacity
-                    autoscaleMaxInstances  = $gateway.autoscaleConfiguration.maxCapacity
-                    apiManagementSku       = $apim.sku.name
-                    apiManagementUnits     = $apim.sku.capacity
-                }
+                    '--resource-type', 'Microsoft.ApiManagement/service', '--api-version', $script:ApimApiVersion)
+                $capacity.apiManagementSku = $apim.sku.name
+                $capacity.apiManagementUnits = $apim.sku.capacity
+                $capacity
             }
         }
     }

@@ -21,8 +21,9 @@ involved: a reverse proxy on Azure App Service stands in for the edge.
 | **Istio ingress gateway** | the AKS Istio add-on's internal ingress gateway, on a private address | 2, 3 |
 | **container-service** | .NET 10 HTTP service in a private AKS cluster. Renders an HTML page describing the connection it received, and serves fixed payloads for load tests | all |
 
-All three were deployed to Azure and verified on 2026-12-04, and each was load tested. The
-environment has since been torn down.
+All three were deployed to Azure on 2026-12-04, verified, and load tested. Every check passed only
+after a redeployment over the environment, not straight after the deployment from nothing
+([done criteria](#done-criteria)). The environment has since been torn down.
 
 Further reading:
 
@@ -37,7 +38,8 @@ Further reading:
 ## When to choose which
 
 Read this with [the limits of the figures](#limits-of-the-figures): short test steps, one service
-replica, no edge or internet latency.
+replica, no edge or internet latency, and [what set most maximums is not
+known](#what-limited-each-maximum).
 
 **Start with pattern 1.** On these measurements it had the highest ceiling with reused connections,
 latency on a par with pattern 2, and the lowest estimated price, and AGC authenticates to the pod
@@ -46,7 +48,7 @@ with mutual TLS. Take another pattern when you need something pattern 1 does not
 | Concern | Pattern 1: AGC | Pattern 2: Application Gateway | Pattern 3: with API Management |
 | --- | --- | --- | --- |
 | Latency (p50 at 50 to 500 requests/s) | 2 to 4.4 ms reused, 8.4 to 11.9 ms new handshake | 1.9 to 4.2 ms, 8.1 to 11 ms. No meaningful difference from pattern 1 | 6.3 to 11.5 ms, 14.6 to 19.2 ms; p99 88 to 144 ms against 9 to 25 ms in the others |
-| Throughput, reused connections (median maximum requests/s, 1 KB / 100 KB) | 8000 / 5000 | 4000 / 2000 | 2000 / 1000 (one APIM unit) |
+| Throughput, reused connections (median maximum requests/s, 1 KB / 100 KB) | 8000 / 5000 | 4000 / 2000 | 2000 / 1000, measured with one APIM unit |
 | Throughput, new handshake per request | 2000 / 2000, mostly the load generator's limit | 2000 / 2000, mostly the load generator's limit | 1500 / 1000 |
 | Security from origin gateway to pod | mutual TLS on every network hop | one hop without mutual TLS: Application Gateway to ingress gateway | one hop without mutual TLS: Application Gateway to API Management |
 | Estimated PoC price per month (A$, list) | about 890 | about 1,180 | about 2,250 |
@@ -215,6 +217,17 @@ flowchart LR
     sidecar -- "7. plain HTTP<br/>inside the pod" --> app
 ```
 
+#### The control route of pattern 3
+
+API Management keeps a second API beside the route: `GET /control-untrusted-ca/*`, **an extra route
+that must always fail.** Its backend is the route's own, except that it accepts only a certificate
+issued by the rogue CA, so the ingress gateway's certificate is refused. Its failure shows that API
+Management really validates that certificate, which the route's success alone would not. It stays
+deployed, so that `deploy.ps1` and `verify.ps1` can ask it each time. It is not closed to other
+callers: whatever can send a `GET` to pattern 3 can call it. An answer from it with the pod's page
+means validation is broken. These two APIs are the only ones the service should have, and
+`verify.ps1` fails on any other.
+
 ### Transport security of every hop
 
 | Hop | Patterns | Encryption | Server verified by the caller | Caller authenticated by the server |
@@ -283,6 +296,7 @@ gateway. The pod's TCP peer is its own sidecar (`127.0.0.6`, observed in pattern
 | Ingress gateway with external-service's certificate | 3 | ingress gateway | alert `certificate unknown` |
 | Ingress gateway with a rogue CA's certificate | 3 | ingress gateway | alert `unknown ca` |
 | Ingress gateway with API Management's certificate from outside its subnet | 3 | `AuthorizationPolicy` | HTTP 403 `RBAC: access denied` |
+| Any `GET` under API Management's [control route](#the-control-route-of-pattern-3), `/control-untrusted-ca/` | 3 | API Management, which does not accept the ingress gateway's certificate there | HTTP 500 (observed from a pod calling the private endpoint) |
 | Plaintext call to the pod from outside the mesh | all | sidecar (STRICT mTLS) | connection reset |
 
 Under TLS 1.3 the three certificate refusals at pattern 3's ingress gateway entry showed only as a
@@ -338,12 +352,12 @@ gateway** (server TLS only).
 | --- | --- |
 | A place for API policies between the edge and the cluster (none used or measured here) | Highest latency, and a p99 several times that of the others |
 | API Management to the cluster is mutual TLS, with the server verified against the private CA and the client certificate checked by name | **Application Gateway to API Management has no mutual TLS**, and **API Management's private endpoint admits any caller in the VNet**: no NSG narrows it, and Application Gateway presents it no client certificate |
-| API Management is closed to the internet | Lowest measured ceiling, per Standard v2 unit |
+| API Management is closed to the internet | Lowest measured ceiling, with one Standard v2 unit. The run does not show that the unit set it |
 | | The most expensive: one unit is the largest item on the bill |
 | | Deployment is in two steps, because public access can be disabled only once the service and its private endpoint exist. In a first deployment the service is open to the internet until then, with no API on it |
 | | The backend's CA settings need a preview API version (`2025-03-01-preview`) |
 | | Private DNS zones, a delegated subnet and an NSG to maintain; deletion leaves a soft-deleted service holding the name for 48 hours unless purged |
-| | Deploys more slowly: all three patterns took 49 minutes from nothing, against about 25 for pattern 1 alone before the others existed |
+| | One more service to deploy, delete and purge. How much time it adds was not measured: pattern 3 was never deployed alone (all three patterns together took 49 minutes from nothing) |
 
 Hops without mutual TLS: those of the stand-in and loopback, and **Application Gateway to API
 Management**.
@@ -398,6 +412,11 @@ in patterns 2 and 3 (from [summary.md](load-results/20261204-053846-full/summary
 
 ### What limited each maximum
 
+**For most maximums the limiting component is not known.** Apart from the load generator in the
+new-connection series of patterns 1 and 2, every series reads "not determined" or "by elimination".
+**No metrics of AGC, Application Gateway or API Management were recorded**, so none of them is shown
+to have set any maximum.
+
 The limiting component is **inferred** from CPU use during the first step that was not sustained. In
 `summary.md`, "Runs agreeing" counts the runs that infer the same component, **not** runs that reached
 the same maximum; the per-run maxima are in the table above.
@@ -412,14 +431,17 @@ the same maximum; the per-run maxima are in the table above.
   (up to 99% CPU in the failing steps). They do not rank those two patterns, and either may sustain
   more.
 - "By elimination" means that neither the load generator, a container with a CPU limit nor a node was
-  at 85% or more, so what is left is called the origin gateway or network. It is not a measurement of
-  the gateway. container-service has no CPU limit, so it could not be flagged that way; API Management
-  and Application Gateway metrics were not recorded.
+  seen at 85% or more, so what is left is called the origin gateway or network. It is not a
+  measurement of the gateway. In pattern 3 what is left includes Application Gateway as well as API
+  Management and the network between them and the cluster.
 - Some failed requests in pattern 3's saturated steps were 10-second client timeouts.
 - Replicas were fixed: container-service 1, ingress gateway 2. **All three of those pods ran on one
-  node**; the other node stayed at about 3% CPU. In the samples no container reached its CPU limit
-  (highest: container-service's sidecar, 1418m of 2000m, in pattern 1) and no node passed 70%. Samples
-  lag, and some failing steps have none, so short peaks may be missed.
+  node**; the other node stayed at about 3% CPU. In the samples no container that has a CPU limit
+  reached it (highest: container-service's sidecar, 1418m of 2000m, in pattern 1) and no node passed
+  70%. Samples lag, and some failing steps have none, so short peaks may be missed.
+- **It is not shown that container-service was not the bottleneck.** It ran as one replica whose own
+  container has no CPU limit, so the summary cannot name it however busy it was, and it shared its
+  node with both ingress gateway pods in patterns 2 and 3.
 
 ### Limits of the figures
 
@@ -435,8 +457,12 @@ the same maximum; the per-run maxima are in the table above.
     ([documentation](https://learn.microsoft.com/en-us/azure/application-gateway/application-gateway-autoscaling-zone-redundant)),
     far longer than a step. The figures say nothing about what Application Gateway (2 to 10 instances)
     or AGC would sustain after scaling, and no instance or capacity unit counts were recorded.
-- **API Management's ceiling is per Standard v2 unit**, and one unit was tested
-  ([ADR 0003](docs/adr/0003-apim-standard-v2.md)).
+- **Pattern 3's ceiling was measured with one Standard v2 unit** of API Management
+  ([ADR 0003](docs/adr/0003-apim-standard-v2.md)), and says nothing about more units. **It is not shown
+  that the unit set it**: the results say only "origin gateway or network, by elimination", a path
+  that includes Application Gateway.
+- **Most limiting components are "not determined" or "by elimination"**, and no gateway or API
+  Management metrics were recorded. container-service is not ruled out.
 - **API Management policy overhead is unmeasured**: it only routed and authenticated to the backend.
 - **PoC sizing**: one container-service replica, two ingress gateway replicas, a free-tier cluster of
   two nodes. Nothing was tuned for maximum performance, and cluster workloads did not autoscale.
@@ -477,8 +503,9 @@ have not been compared with a bill.
 
 ### What the Application Gateway minimum costs
 
-The spec asked for autoscaling "from 2 capacity units". The setting used, `minCapacity: 2`, counts
-**instances**, and each reserves 10 capacity units that are billed whether used or not
+The spec asked for autoscaling "from 2 capacity units". What was deployed starts from ten times that:
+the setting used, `minCapacity: 2`, counts **instances**, and each reserves 10 capacity units that are
+billed whether used or not
 ([how it is billed](https://learn.microsoft.com/en-us/azure/application-gateway/understanding-pricing),
 read 2026-12-04). So about **20 capacity units** are billed every hour: A$0.241 on top of the fixed
 A$0.437, which is about A$176 of the A$495 a month. Usage above 20 units is billed in addition.
@@ -542,8 +569,8 @@ Deployed into one resource group (default `rg-aks-ingress-poc`, region `australi
 | Container registry | Basic, public with authentication. The kubelet identity has AcrPull |
 | AGC | resource, public frontend, subnet association ("bring your own") |
 | ALB Controller identity | federated with the controller's service account, which configures AGC |
-| Application Gateway | `Standard_v2`, autoscaling 2 to 10 instances, public IP, listeners `pattern-2` and `pattern-3`, client certificate required |
-| API Management | `StandardV2`, 1 unit, private endpoint, public network access disabled, outbound VNet integration |
+| Application Gateway | `Standard_v2`, autoscaling 2 to 10 instances (so at least about 20 capacity units), public IP, listeners `pattern-2` and `pattern-3`, client certificate required |
+| API Management | `StandardV2`, 1 unit, private endpoint, public network access disabled, outbound VNet integration. Two APIs: the route, and the [control route](#the-control-route-of-pattern-3) that must always fail |
 | Private DNS zones | `privatelink.azure-api.net` and the made-up name of pattern 3's ingress gateway entry |
 | NSGs | on `agc` and `app-gateway`: TCP 443 only from all of external-service's possible outbound addresses, plus platform traffic. On `apim-integration`: the outbound rule API Management requires |
 | App Service | Linux `B1`, HTTPS only, system-assigned identity, no VNet integration |

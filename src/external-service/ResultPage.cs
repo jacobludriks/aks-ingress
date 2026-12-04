@@ -35,7 +35,7 @@ internal static class ResultPage
         if (exchange.Response is { } response)
         {
             html.Append("<p id=\"outcome\" data-outcome=\"http\">");
-            html.Append($"HTTP status <span id=\"agc-status\">{(int)response.Status}</span></p>");
+            html.Append($"HTTP status <span id=\"origin-status\">{(int)response.Status}</span></p>");
             // The returned page is shown in a sandboxed frame so nothing in it runs as external-service.
             html.Append($"<iframe id=\"received\" sandbox title=\"{returned}\" srcdoc=\"{Encode(response.Body)}\"></iframe>");
         }
@@ -43,7 +43,7 @@ internal static class ResultPage
         {
             var (outcome, summary) = Explain(failure.Kind);
             html.Append($"<p id=\"outcome\" data-outcome=\"{outcome}\"><strong>{Encode(summary)}</strong></p>");
-            html.Append($"<p id=\"agc-failure\">No response from the target: {Encode(failure.Detail)}</p>");
+            html.Append($"<p id=\"origin-failure\">No response from the target: {Encode(failure.Detail)}</p>");
         }
 
         html.Append("</section></main></body></html>");

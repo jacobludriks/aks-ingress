@@ -110,8 +110,7 @@ if (@(Get-LoadResourcesPresent $ResourceGroup | Where-Object { $_.Type -eq 'Micr
     }
 }
 
-$operator = $OperatorIpAddress
-if (-not $operator) { $operator = ([string](Invoke-RestMethod 'https://api.ipify.org' -TimeoutSec 30)).Trim() }
+$operator = Get-OperatorIpAddress $OperatorIpAddress
 $parsed = $null
 if (-not [Net.IPAddress]::TryParse($operator, [ref]$parsed) -or $parsed.ToString() -ne $operator -or $parsed.AddressFamily -ne 'InterNetwork') {
     throw "'$operator' is not an IPv4 address (-OperatorIpAddress)."

@@ -44,6 +44,19 @@ $script:AlbChartRepository = 'oci://mcr.microsoft.com/application-lb/charts'
 # controller's service account in it.
 $script:AlbNamespace = 'azure-alb-system'
 $script:MeshExtensionRelease = 'alb-controller-servicemesh-extension'
+# The API versions of what the scripts ask of Azure Resource Manager themselves. The templates in
+# infra/ name their own.
+$script:ApimApiVersion = '2024-05-01'
+# A backend shows its CA details only through this one.
+$script:ApimBackendApiVersion = '2025-03-01-preview'
+# Application Gateway's verifyClientAuthMode needs this one or later.
+$script:AppGatewayApiVersion = '2025-03-01'
+$script:AgcApiVersion = '2025-01-01'
+$script:KeyVaultReferencesApiVersion = '2024-04-01'
+$script:KeyVaultReferencesRefreshApiVersion = '2022-03-01'
+# The image of the probe pods. From mcr.microsoft.com, so they do not depend on Docker Hub; it includes
+# curl.
+$script:ProbeImage = 'mcr.microsoft.com/azurelinux/base/core:3.0'
 # Set by Select-PocSubscription; every later az call is pinned to it.
 $script:SubscriptionId = $null
 
@@ -57,6 +70,50 @@ function Get-ChartValue([string]$Name) {
 
 function Read-CertificateFile([string]$Name) {
     return [IO.File]::ReadAllText((Join-Path $script:CertificateDirectory $Name))
+}
+
+# The public address this machine is seen from: the one given, or else what the third-party service
+# api.ipify.org answers.
+function Get-OperatorIpAddress([string]$Given) {
+    if ($Given) { return $Given }
+    return ([string](Invoke-RestMethod 'https://api.ipify.org' -TimeoutSec 30)).Trim()
+}
+
+# Writes the values, by parameter name, as an ARM deployment parameters file. Keys and passwords are
+# handed over this way, so that none appears on a command line.
+function Write-ArmParametersFile([string]$Path, [hashtable]$Values) {
+    $parameters = @{}
+    foreach ($name in $Values.Keys) { $parameters[$name] = @{ value = $Values[$name] } }
+    $content = @{
+        '$schema'      = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'
+        contentVersion = '1.0.0.0'
+        parameters     = $parameters
+    }
+    [IO.File]::WriteAllText($Path, ($content | ConvertTo-Json -Depth 5))
+}
+
+# Hands the block the path of a temporary parameters file holding the values, and removes the file
+# afterwards. The parameter names are unlikely ones, as the block sees them in place of any of its
+# caller's with the same name.
+function Use-ArmParametersFile([hashtable]$ArmValues, [scriptblock]$ArmUse) {
+    $path = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-parameters-' + [Guid]::NewGuid().ToString('N') + '.json')
+    try {
+        Write-ArmParametersFile $path $ArmValues
+        & $ArmUse $path
+    }
+    finally { Remove-Item -Force $path -ErrorAction SilentlyContinue }
+}
+
+# The opening lines of a bash script for Invoke-AksScript that works from a pod outside the mesh: they
+# create the namespace, which is removed when the script ends, and in it the pod "probe", and wait for
+# the pod. It lives as long as the given seconds.
+function Get-OutsideProbeSetup([string]$Namespace, [int]$LifetimeSeconds, [int]$ReadySeconds) {
+    return (@'
+trap 'kubectl delete namespace __OUTSIDE__ --ignore-not-found --wait=false >/dev/null' EXIT
+kubectl create namespace __OUTSIDE__ >/dev/null
+kubectl run probe -n __OUTSIDE__ --image=__IMAGE__ --restart=Never --command -- sleep __LIFETIME__ >/dev/null
+kubectl wait pod/probe -n __OUTSIDE__ --for=condition=Ready --timeout=__READY__s >/dev/null
+'@ -creplace '__OUTSIDE__', $Namespace -creplace '__IMAGE__', $script:ProbeImage -creplace '__LIFETIME__', "$LifetimeSeconds" -creplace '__READY__', "$ReadySeconds")
 }
 
 function Write-Step([string]$Message) {
@@ -170,7 +227,7 @@ function Get-PocOutputs([string]$ResourceGroup) {
 
 # How App Service has fared with each app setting that refers to Key Vault.
 function Get-KeyVaultReferences([string]$WebAppId) {
-    $list = Invoke-AzJson @('rest', '--method', 'get', '--url', "https://management.azure.com$WebAppId/config/configreferences/appsettings?api-version=2024-04-01")
+    $list = Invoke-AzJson @('rest', '--method', 'get', '--url', "https://management.azure.com$WebAppId/config/configreferences/appsettings?api-version=$($script:KeyVaultReferencesApiVersion)")
     return @($list.value | ForEach-Object { $_ })
 }
 
@@ -215,7 +272,7 @@ function Wait-ExternalService([string]$Url, [int]$TimeoutMinutes = 8, [string]$T
             if ($_.Exception -is [Net.WebException] -and $_.Exception.Response) {
                 $reader = New-Object IO.StreamReader $_.Exception.Response.GetResponseStream()
                 try { $body = $reader.ReadToEnd() } finally { $reader.Dispose() }
-                $report = [regex]::Match($body, '<p id="outcome".*?</p>(<p id="agc-failure">.*?</p>)?', 'Singleline')
+                $report = [regex]::Match($body, '<p id="outcome".*?</p>(<p id="origin-failure">.*?</p>)?', 'Singleline')
                 if ($report.Success) { $last += " $($report.Value)" }
             }
         }

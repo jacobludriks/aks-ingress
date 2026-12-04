@@ -3,7 +3,6 @@
 
 # The name infra/main.bicep gives the service begins so; the rest is derived from the resource group.
 $script:ApimNamePrefix = 'apim-aks-ingress-poc-'
-$script:ApimApiVersion = '2024-05-01'
 
 # The API Management services of the resource group, which must exist.
 function Get-PocApiManagements([string]$ResourceGroup) {
@@ -77,27 +76,20 @@ function Get-CertificateThumbprint([string]$Name) {
 
 # Gives API Management its client certificate, backends, APIs and policies (infra/api-management-api.bicep).
 function Publish-PocApimApi([string]$ResourceGroup, [string]$Name) {
-    $parametersFile = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-apim-parameters-' + [Guid]::NewGuid().ToString('N') + '.json')
-    try {
-        # In a file, so that no key or password appears on a command line.
-        $parameters = @{
-            '$schema'      = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'
-            contentVersion = '1.0.0.0'
-            parameters     = @{
-                serviceName               = @{ value = $Name }
-                ingressHostname           = @{ value = $script:PocPattern3IngressHostname }
-                caThumbprint              = @{ value = Get-CertificateThumbprint 'ca.crt' }
-                otherCaThumbprint         = @{ value = Get-CertificateThumbprint 'rogue-ca.crt' }
-                clientCertificatePfx      = @{ value = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:CertificateDirectory 'apim-client.pfx'))) }
-                clientCertificatePassword = @{ value = Read-CertificateFile 'apim-client.pfx.password' }
-            }
-        }
-        [IO.File]::WriteAllText($parametersFile, ($parameters | ConvertTo-Json -Depth 5))
+    $values = @{
+        serviceName               = $Name
+        ingressHostname           = $script:PocPattern3IngressHostname
+        caThumbprint              = Get-CertificateThumbprint 'ca.crt'
+        otherCaThumbprint         = Get-CertificateThumbprint 'rogue-ca.crt'
+        clientCertificatePfx      = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:CertificateDirectory 'apim-client.pfx')))
+        clientCertificatePassword = Read-CertificateFile 'apim-client.pfx.password'
+    }
+    Use-ArmParametersFile $values {
+        param($parametersFile)
         Invoke-Az @('deployment', 'group', 'create', '-g', $ResourceGroup, '-n', "$($script:DeploymentName)-api",
             '--template-file', (Join-Path $script:RepoRoot 'infra\api-management-api.bicep'),
             '--parameters', "@$parametersFile", '-o', 'none') | Out-Null
     }
-    finally { Remove-Item -Force $parametersFile -ErrorAction SilentlyContinue }
 }
 
 # Calls API Management's private endpoint from a temporary pod, first through the control API, whose
@@ -109,10 +101,7 @@ function Publish-PocApimApi([string]$ResourceGroup, [string]$Name) {
 function Test-PocApimBackend([string]$ResourceGroup, [string]$Cluster, [string]$ApimHost, [int]$Attempts = 9) {
     $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $logs = Invoke-AksScript $ResourceGroup $Cluster (@'
-trap 'kubectl delete namespace __OUTSIDE__ --ignore-not-found --wait=false >/dev/null' EXIT
-kubectl create namespace __OUTSIDE__ >/dev/null
-kubectl run probe -n __OUTSIDE__ --image=mcr.microsoft.com/azurelinux/base/core:3.0 --restart=Never --command -- sleep 600 >/dev/null
-kubectl wait pod/probe -n __OUTSIDE__ --for=condition=Ready --timeout=90s >/dev/null
+__PROBE_POD__
 ask() {
   status=$(kubectl exec probe -n __OUTSIDE__ -- curl -sS -m 20 -o /tmp/body -w '%{http_code}' "https://__APIM__$1" 2>/dev/null) || true
   body=$(kubectl exec probe -n __OUTSIDE__ -- sh -c 'cat /tmp/body 2>/dev/null; rm -f /tmp/body' | tr '\r\n' '  ')
@@ -135,7 +124,7 @@ echo "control_body=$(cut -c1-300 <<<"$control_body")"
 echo "route_code=$status"
 echo "route_page=$(grep -c 'id="pod-name"' <<<"$body" || true)"
 echo "route_body=$(cut -c1-300 <<<"$body")"
-'@ -creplace '__OUTSIDE__', "probe-apim-$suffix" -creplace '__APIM__', $ApimHost -creplace '__ATTEMPTS__', "$Attempts")
+'@ -creplace '__PROBE_POD__', (Get-OutsideProbeSetup "probe-apim-$suffix" 600 90) -creplace '__OUTSIDE__', "probe-apim-$suffix" -creplace '__APIM__', $ApimHost -creplace '__ATTEMPTS__', "$Attempts")
     $value = @{}
     foreach ($key in 'apim_address', 'attempts', 'control_code', 'control_page', 'control_body', 'route_code', 'route_page', 'route_body') {
         $match = [regex]::Match($logs, "(?m)^$key=(.*?)\r?$")

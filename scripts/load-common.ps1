@@ -91,18 +91,13 @@ function Invoke-LoadSsh([string]$Address, [string]$Command) {
 function Install-LoadGenerator([string]$ResourceGroup, [string]$Location, [string]$VmSize, [string]$OperatorIpAddress) {
     $publicKey = Get-LoadSshPublicKey
     $parametersFile = Join-Path $script:LoadGeneratorDirectory 'parameters.json'
-    $parameters = @{
-        '$schema'      = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'
-        contentVersion = '1.0.0.0'
-        parameters     = @{
-            location          = @{ value = $Location }
-            tags              = @{ value = @{ $script:PocTagName = $script:PocTagValue } }
-            vmSize            = @{ value = $VmSize }
-            sshPublicKey      = @{ value = $publicKey }
-            operatorIpAddress = @{ value = $OperatorIpAddress }
-        }
+    Write-ArmParametersFile $parametersFile @{
+        location          = $Location
+        tags              = @{ $script:PocTagName = $script:PocTagValue }
+        vmSize            = $VmSize
+        sshPublicKey      = $publicKey
+        operatorIpAddress = $OperatorIpAddress
     }
-    [IO.File]::WriteAllText($parametersFile, ($parameters | ConvertTo-Json -Depth 5))
     $deployment = Invoke-AzJson @('deployment', 'group', 'create', '-g', $ResourceGroup, '-n', 'aks-ingress-poc-load',
         '--template-file', (Join-Path $script:RepoRoot 'infra\load-generator.bicep'), '--parameters', "@$parametersFile")
     $address = $deployment.properties.outputs.publicIpAddress.value

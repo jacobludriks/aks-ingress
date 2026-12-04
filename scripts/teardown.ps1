@@ -94,7 +94,7 @@ if ($groupExists) {
     # Application Gateway for Containers goes before the VNet its association sits in: first the
     # association and the frontend, then the resource itself. The controller that configured it
     # went with the cluster.
-    $apiVersion = '2025-01-01'
+    $apiVersion = $script:AgcApiVersion
     foreach ($agc in @(Invoke-AzJson @('resource', 'list', '-g', $ResourceGroup, '--resource-type', 'Microsoft.ServiceNetworking/trafficControllers') | ForEach-Object { $_ })) {
         Write-Step "Deleting Application Gateway for Containers $($agc.name)"
         foreach ($kind in 'associations', 'frontends') {

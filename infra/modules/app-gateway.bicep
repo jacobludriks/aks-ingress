@@ -53,6 +53,34 @@ param caCertificatePem string
 var gatewayName = 'agw-${namePrefix}'
 var gatewayType = 'Microsoft.Network/applicationGateways'
 
+// What differs between the patterns' listeners, backend pools, probes, settings and rules. The
+// listener certificates are listed in the resource itself, so that no key passes through a variable.
+var patterns = [
+  {
+    name: 'pattern-2'
+    listenerHostname: pattern2Hostname
+    rulePriority: 200
+    backendAddress: {
+      ipAddress: ingressPrivateIpAddress
+    }
+    // Sent as SNI and Host, and the name the ingress gateway's certificate must carry.
+    backendHostname: pattern2IngressHostname
+    backendIssuedByPrivateCa: true
+  }
+  // Its probe goes through API Management to the pod, so healthy means that the whole private path works.
+  {
+    name: 'pattern-3'
+    listenerHostname: pattern3Hostname
+    rulePriority: 300
+    backendAddress: {
+      fqdn: apiManagementHost
+    }
+    backendHostname: apiManagementHost
+    // No trusted root certificate: API Management's certificate is from a public CA.
+    backendIssuedByPrivateCa: false
+  }
+]
+
 resource vnet 'Microsoft.Network/virtualNetworks@2024-07-01' existing = {
   name: vnetName
 }
@@ -169,50 +197,21 @@ resource gateway 'Microsoft.Network/applicationGateways@2025-03-01' = {
       }
     ]
     backendAddressPools: [
-      {
-        name: 'pattern-2'
+      for pattern in patterns: {
+        name: pattern.name
         properties: {
           backendAddresses: [
-            {
-              ipAddress: ingressPrivateIpAddress
-            }
-          ]
-        }
-      }
-      {
-        name: 'pattern-3'
-        properties: {
-          backendAddresses: [
-            {
-              fqdn: apiManagementHost
-            }
+            pattern.backendAddress
           ]
         }
       }
     ]
     probes: [
-      {
-        name: 'pattern-2'
+      for pattern in patterns: {
+        name: pattern.name
         properties: {
           protocol: 'Https'
-          host: pattern2IngressHostname
-          path: '/'
-          interval: 30
-          timeout: 30
-          unhealthyThreshold: 3
-          match: {
-            statusCodes: [
-              '200-399'
-            ]
-          }
-        }
-      }
-      // Through API Management to the pod, so healthy means that the whole private path works.
-      {
-        name: 'pattern-3'
-        properties: {
-          protocol: 'Https'
-          host: apiManagementHost
+          host: pattern.backendHostname
           path: '/'
           interval: 30
           timeout: 30
@@ -226,46 +225,37 @@ resource gateway 'Microsoft.Network/applicationGateways@2025-03-01' = {
       }
     ]
     backendHttpSettingsCollection: [
-      {
-        name: 'pattern-2'
-        properties: {
-          protocol: 'Https'
-          port: 443
-          // Sent as SNI and Host, and the name the ingress gateway's certificate must carry.
-          hostName: pattern2IngressHostname
-          trustedRootCertificates: [
-            {
-              id: resourceId('${gatewayType}/trustedRootCertificates', gatewayName, 'private-ca')
+      for pattern in patterns: {
+        name: pattern.name
+        properties: union(
+          {
+            protocol: 'Https'
+            port: 443
+            hostName: pattern.backendHostname
+            probe: {
+              id: resourceId('${gatewayType}/probes', gatewayName, pattern.name)
             }
-          ]
-          probe: {
-            id: resourceId('${gatewayType}/probes', gatewayName, 'pattern-2')
-          }
-          cookieBasedAffinity: 'Disabled'
-          requestTimeout: 30
-        }
-      }
-      {
-        name: 'pattern-3'
-        properties: {
-          protocol: 'Https'
-          port: 443
-          // No trusted root certificate: API Management's certificate is from a public CA.
-          hostName: apiManagementHost
-          probe: {
-            id: resourceId('${gatewayType}/probes', gatewayName, 'pattern-3')
-          }
-          cookieBasedAffinity: 'Disabled'
-          requestTimeout: 30
-        }
+            cookieBasedAffinity: 'Disabled'
+            requestTimeout: 30
+          },
+          pattern.backendIssuedByPrivateCa
+            ? {
+                trustedRootCertificates: [
+                  {
+                    id: resourceId('${gatewayType}/trustedRootCertificates', gatewayName, 'private-ca')
+                  }
+                ]
+              }
+            : {}
+        )
       }
     ]
     httpListeners: [
-      {
-        name: 'pattern-2'
+      for pattern in patterns: {
+        name: pattern.name
         properties: {
           protocol: 'Https'
-          hostName: pattern2Hostname
+          hostName: pattern.listenerHostname
           requireServerNameIndication: true
           frontendIPConfiguration: {
             id: resourceId('${gatewayType}/frontendIPConfigurations', gatewayName, 'public')
@@ -274,27 +264,7 @@ resource gateway 'Microsoft.Network/applicationGateways@2025-03-01' = {
             id: resourceId('${gatewayType}/frontendPorts', gatewayName, 'https')
           }
           sslCertificate: {
-            id: resourceId('${gatewayType}/sslCertificates', gatewayName, 'pattern-2')
-          }
-          sslProfile: {
-            id: resourceId('${gatewayType}/sslProfiles', gatewayName, 'client-certificate-required')
-          }
-        }
-      }
-      {
-        name: 'pattern-3'
-        properties: {
-          protocol: 'Https'
-          hostName: pattern3Hostname
-          requireServerNameIndication: true
-          frontendIPConfiguration: {
-            id: resourceId('${gatewayType}/frontendIPConfigurations', gatewayName, 'public')
-          }
-          frontendPort: {
-            id: resourceId('${gatewayType}/frontendPorts', gatewayName, 'https')
-          }
-          sslCertificate: {
-            id: resourceId('${gatewayType}/sslCertificates', gatewayName, 'pattern-3')
+            id: resourceId('${gatewayType}/sslCertificates', gatewayName, pattern.name)
           }
           sslProfile: {
             id: resourceId('${gatewayType}/sslProfiles', gatewayName, 'client-certificate-required')
@@ -303,35 +273,19 @@ resource gateway 'Microsoft.Network/applicationGateways@2025-03-01' = {
       }
     ]
     requestRoutingRules: [
-      {
-        name: 'pattern-2'
+      for pattern in patterns: {
+        name: pattern.name
         properties: {
           ruleType: 'Basic'
-          priority: 200
+          priority: pattern.rulePriority
           httpListener: {
-            id: resourceId('${gatewayType}/httpListeners', gatewayName, 'pattern-2')
+            id: resourceId('${gatewayType}/httpListeners', gatewayName, pattern.name)
           }
           backendAddressPool: {
-            id: resourceId('${gatewayType}/backendAddressPools', gatewayName, 'pattern-2')
+            id: resourceId('${gatewayType}/backendAddressPools', gatewayName, pattern.name)
           }
           backendHttpSettings: {
-            id: resourceId('${gatewayType}/backendHttpSettingsCollection', gatewayName, 'pattern-2')
-          }
-        }
-      }
-      {
-        name: 'pattern-3'
-        properties: {
-          ruleType: 'Basic'
-          priority: 300
-          httpListener: {
-            id: resourceId('${gatewayType}/httpListeners', gatewayName, 'pattern-3')
-          }
-          backendAddressPool: {
-            id: resourceId('${gatewayType}/backendAddressPools', gatewayName, 'pattern-3')
-          }
-          backendHttpSettings: {
-            id: resourceId('${gatewayType}/backendHttpSettingsCollection', gatewayName, 'pattern-3')
+            id: resourceId('${gatewayType}/backendHttpSettingsCollection', gatewayName, pattern.name)
           }
         }
       }

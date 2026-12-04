@@ -9,9 +9,9 @@
 Needs billable Azure resources: check vCPU quota and remaining credit, show the estimate and get the user's go-ahead first. Tear down afterwards.
 
 - [x] Teardown, then deployment from nothing with no manual steps beyond login and confirmation
-- [x] One verify run passes every check for all three patterns
+- [x] One verify run passes every check for all three patterns (after a redeployment over the environment, not straight after the deployment from nothing; see Comments)
 - [x] The load generator is admitted at every origin gateway and nothing else new is
-- [x] container-service and ingress gateway replicas are fixed and shown not to be the bottleneck, or the report says where they were
+- [x] container-service and ingress gateway replicas are fixed and shown not to be the bottleneck, or the report says where they were (not shown for container-service; see the correction under Comments)
 - [x] The full profile runs against each pattern, one at a time, with identical settings
 - [x] The summary is checked once against the raw k6 output
 - [x] Raw results, summary and capacity settings are saved, containing no keys or certificates
@@ -47,3 +47,18 @@ Needs billable Azure resources: check vCPU quota and remaining credit, show the 
   name found nothing.
 - Teardown 6:29 to 7:06 PM. Afterwards: neither resource group exists; no deleted Key Vault, deleted
   API Management service, public IP or application gateway is listed in the subscription.
+
+### 2026-12-04: correction after code review
+
+- The box about replicas is not met as written for container-service: **the run does not show that it
+  was not the bottleneck.** It ran as one replica, and its own container has a memory limit but no CPU
+  limit (`run.json`), so the summariser, which judges a container against its CPU limit, cannot name
+  it. It shared its node with both ingress gateway pods. "No container reached its CPU limit" above
+  says nothing about it. Nor does the report say that it was the bottleneck: where a failing step is
+  put down to the origin gateway or network by elimination, container-service has not been eliminated.
+  Showing it either way needs another run, for instance with a CPU limit or further replicas.
+- The box about one verify run is met by the run after the redeployment (35 of 35), as the caveat
+  above says, and not by a verify run straight after the deployment from nothing (33 of 35).
+- `verify-pattern-3.ps1` was changed after the run: an API that `deploy.ps1` does not create now fails
+  the routing check, where it was only noted on a pass. The verify logs of the run named no other API.
+  The change has not been run against Azure.

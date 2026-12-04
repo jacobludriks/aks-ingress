@@ -24,7 +24,8 @@ internal sealed record IngressPatternChoice(IngressPattern Pattern, QueryString 
     {
         IngressPattern.Agc => "Pattern 1: AGC",
         IngressPattern.ApplicationGateway => "Pattern 2: Application Gateway",
-        _ => "Pattern 3: Application Gateway and API Management",
+        IngressPattern.ApiManagement => "Pattern 3: Application Gateway and API Management",
+        _ => throw new ArgumentOutOfRangeException(nameof(pattern), pattern, "This ingress pattern has no label."),
     };
 
     /// <summary>What to tell a caller whose choice names no pattern.</summary>

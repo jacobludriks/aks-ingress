@@ -11,45 +11,11 @@ internal sealed record Hop(string Address, string Label);
 /// </summary>
 internal static class ForwardingChain
 {
-    private const string EndUser = "End user (appended by external-service)";
     private const string Untrusted = "Untrusted: supplied by the client";
-
-    private static readonly string[] ThroughAgc =
-    [
-        "external-service outbound address (appended by AGC)",
-        EndUser,
-    ];
-
-    // Both chains are as observed in Azure on 2026-12-04. Application Gateway appends its caller with
-    // the port; API Management appends the address it was called from twice.
-    private const string OutboundViaApplicationGateway =
-        "external-service outbound address (appended by Application Gateway)";
-
-    private static readonly string[] ThroughApplicationGateway =
-    [
-        "Application Gateway address (appended by the Istio ingress gateway)",
-        OutboundViaApplicationGateway,
-        EndUser,
-    ];
-
-    private static readonly string[] ThroughApiManagement =
-    [
-        "API Management address (appended by the Istio ingress gateway)",
-        "Application Gateway address (appended a second time by API Management)",
-        "Application Gateway address (appended by API Management)",
-        OutboundViaApplicationGateway,
-        EndUser,
-    ];
 
     public static IReadOnlyList<Hop> Parse(StringValues forwardedFor, IngressPattern pattern)
     {
-        var labelsFromRight = pattern switch
-        {
-            IngressPattern.Agc => ThroughAgc,
-            IngressPattern.ApplicationGateway => ThroughApplicationGateway,
-            IngressPattern.ApiManagement => ThroughApiManagement,
-            _ => null,
-        };
+        var labelsFromRight = IngressPatterns.FactsOf(pattern).HopLabelsFromRight;
 
         var entries = forwardedFor
             .SelectMany(line => (line ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
@@ -60,7 +26,7 @@ internal static class ForwardingChain
             {
                 var fromRight = entries.Length - 1 - index;
                 var label = labelsFromRight is null ? "Unlabelled: ingress pattern not identified"
-                    : fromRight < labelsFromRight.Length ? labelsFromRight[fromRight]
+                    : fromRight < labelsFromRight.Count ? labelsFromRight[fromRight]
                     : Untrusted;
                 return new Hop(address, label);
             })

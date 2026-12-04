@@ -23,7 +23,7 @@ public class PatternChoiceTests
 
         Assert.Equal(HttpStatusCode.BadRequest, page.Status);
         Assert.Equal(mode, page.Mode);
-        Assert.Equal("400", page.ExternalText("agc-status"));
+        Assert.Equal("400", page.ExternalText("origin-status"));
         // The origin gateway's own answer: the request never reached container-service.
         Assert.Equal($"Refused: {presented}", page.ReceivedHtml);
         Assert.StartsWith($"GET https://127.0.0.1:{path.GatewayPort(pattern)}/", page.ExternalText("sent-request"));

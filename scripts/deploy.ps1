@@ -82,24 +82,19 @@ if (-not $groupExists) {
 }
 
 Write-Step 'Azure resources (Bicep; a new environment takes around 25 minutes)'
-# The certificates for Key Vault go in a parameters file, so that no key appears on a command line.
-$parametersFile = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-parameters-' + [Guid]::NewGuid().ToString('N') + '.json')
-try {
-    $parameters = @{
-        '$schema'      = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'
-        contentVersion = '1.0.0.0'
-        parameters     = @{
-            tags                      = @{ value = @{ $script:PocTagName = $script:PocTagValue } }
-            clientCertificatePem      = @{ value = Read-CertificateFile 'client.pem' }
-            rogueClientCertificatePem = @{ value = Read-CertificateFile 'rogue-client.pem' }
-            caCertificatePem          = @{ value = Read-CertificateFile 'ca.crt' }
-            pattern2CertificatePfx      = @{ value = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:CertificateDirectory 'pattern-2-origin.pfx'))) }
-            pattern2CertificatePassword = @{ value = Read-CertificateFile 'pattern-2-origin.pfx.password' }
-            pattern3CertificatePfx      = @{ value = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:CertificateDirectory 'pattern-3-origin.pfx'))) }
-            pattern3CertificatePassword = @{ value = Read-CertificateFile 'pattern-3-origin.pfx.password' }
-        }
-    }
-    [IO.File]::WriteAllText($parametersFile, ($parameters | ConvertTo-Json -Depth 5))
+# The certificates go in a parameters file, so that no key appears on a command line.
+$secrets = @{
+    tags                        = @{ $script:PocTagName = $script:PocTagValue }
+    clientCertificatePem        = Read-CertificateFile 'client.pem'
+    rogueClientCertificatePem   = Read-CertificateFile 'rogue-client.pem'
+    caCertificatePem            = Read-CertificateFile 'ca.crt'
+    pattern2CertificatePfx      = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:CertificateDirectory 'pattern-2-origin.pfx')))
+    pattern2CertificatePassword = Read-CertificateFile 'pattern-2-origin.pfx.password'
+    pattern3CertificatePfx      = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:CertificateDirectory 'pattern-3-origin.pfx')))
+    pattern3CertificatePassword = Read-CertificateFile 'pattern-3-origin.pfx.password'
+}
+Use-ArmParametersFile $secrets {
+    param($parametersFile)
     Invoke-Az @('deployment', 'group', 'create', '-g', $ResourceGroup, '-n', $script:DeploymentName,
         '--template-file', (Join-Path $script:RepoRoot 'infra\main.bicep'),
         '--parameters', "@$parametersFile",
@@ -109,7 +104,6 @@ try {
         "apimPublicNetworkAccess=$apimPublicAccess",
         "albNamespace=$($script:AlbNamespace)", "operatorIpAddress=$OperatorIpAddress", '-o', 'none') | Out-Null
 }
-finally { Remove-Item -Force $parametersFile -ErrorAction SilentlyContinue }
 $outputs = Get-PocOutputs $ResourceGroup
 
 # In this order, so that API Management has no route while the internet can call it.
@@ -265,7 +259,7 @@ for ($attempt = 1; ; $attempt++) {
     if ($attempt -ge 20) { throw "App Service has not read the certificates from Key Vault:`n$state" }
     Write-Host "Waiting for App Service to read the certificates.`n$state"
     Start-Sleep -Seconds 30
-    Invoke-Az @('rest', '--method', 'post', '--url', "https://management.azure.com$($app.id)/config/configreferences/appsettings/refresh?api-version=2022-03-01", '-o', 'none') | Out-Null
+    Invoke-Az @('rest', '--method', 'post', '--url', "https://management.azure.com$($app.id)/config/configreferences/appsettings/refresh?api-version=$($script:KeyVaultReferencesRefreshApiVersion)", '-o', 'none') | Out-Null
 }
 Write-Host 'The three certificate settings are resolved.'
 

@@ -11,7 +11,7 @@ using Microsoft.AspNetCore.Builder;
 namespace LocalPath.Tests;
 
 /// <summary>
-/// test client -> external-service -> fake origin gateway -> container-service, all on real local ports.
+/// browser -> external-service -> fake origin gateway -> container-service, all on real local ports.
 /// There is one fake origin gateway per ingress pattern; pattern 1's stands in for AGC.
 /// </summary>
 public sealed class LocalPathHarness : IAsyncDisposable
