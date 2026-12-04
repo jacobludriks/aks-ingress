@@ -8,10 +8,66 @@
 
 Needs billable Azure resources: check vCPU quota and remaining credit, show the estimate and get the user's go-ahead first. Tear down afterwards.
 
-- [ ] container-service serves 1 KB and 100 KB responses from a dedicated endpoint, covered by local path tests
+- [x] container-service serves 1 KB and 100 KB responses from a dedicated endpoint, covered by local path tests
 - [ ] k6 runs on a temporary Linux VM with a static public IP, in its own VNet in Australia East, presenting the edge client certificate and verifying the server certificate against the private CA
 - [ ] The origin gateway admits the edge stand-in and the load generator's single address, and nothing else; a redeploy does not leave a stale allowance
 - [ ] The full profile covers a warm-up, 50, 200 and 500 requests per second, a ramp to saturation, reused connections and a new handshake per request, both payload sizes, and three runs with the median reported
 - [ ] The summary reports p50, p95, p99, maximum sustained rate, limiting component and error rate, and records the capacity settings of the run
 - [ ] Smoke mode fails on any error response or failure to connect
 - [ ] The verify script still passes for pattern 1, and teardown removes everything the load generator created
+
+## Comments
+
+### 2026-12-04: built and checked offline; nothing created in Azure
+
+Added: `/payload/1kb` and `/payload/100kb` in container-service; `scripts/load-test.ps1` with
+`load-common.ps1`, `load-patterns.ps1` and `summarise-load.ps1`; `load/ingress.js` and
+`load/run-plan.sh`; `infra/load-generator.bicep`. Tickets 03 and 04 add a pattern as one entry in
+`scripts/load-patterns.ps1`.
+
+Checked without Azure:
+
+- local path tests, including the payload endpoint;
+- Windows PowerShell 5.1 parses every script; `az bicep build` of both templates (`lint.ps1` then
+  stops at Helm, which is not installed; the chart is unchanged);
+- `load/run-plan.sh` with k6 2.4.0 for Windows against a throwaway local TLS server requiring the
+  client certificate (shortened plan; `curl` and `getent` stubbed, and certificate verification off
+  except in the control step, because k6 on Windows ignores `SSL_CERT_FILE`): HTTP/1.1 only; 29593
+  handshakes, none resumed; a ramp stops at its first failed step; the smoke steps fail the run when
+  the server returns errors;
+- `load-test.ps1` walked through in PowerShell 5.1 with `az`, `ssh`, `scp`, `ssh-keygen` and `git`
+  mocked, and the summary of the local results compared with the raw k6 files for one median.
+
+Not checked anywhere yet: the VM template, SSH and the host key through run-command, installing k6
+on Linux, `SSL_CERT_FILE` as the only trust (the smoke control step fails the run if it is not),
+the NSG rule, the in-cluster capacity and CPU readings, and the limiting-component inference
+against a real ceiling.
+
+To run in Azure, after quota and remaining credit are checked and the user has agreed (the load
+generator adds about US$0.26 an hour to the environment, at list price; the environment's own cost
+is not estimated here):
+
+```powershell
+az vm list-usage -l australiaeast -o table                  # 12 vCPUs needed: 8 for the cluster, 4 for the VM
+.\scripts\deploy.ps1                                        # also puts the image with /payload in place
+.\scripts\verify.ps1
+.\scripts\load-test.ps1                                     # smoke, pattern 1
+.\scripts\verify.ps1                                        # still passes; the NSG is back to three rules
+.\scripts\load-test.ps1 -Mode full -KeepLoadGenerator       # about 2 hours, at most 4
+.\scripts\load-test.ps1 -Remove
+.\scripts\teardown.ps1
+az group exists -n rg-aks-ingress-poc                       # false
+```
+
+For the allowance: while a run is loading, list the rules (expected: the three of before plus
+`allow-https-from-load-generator` with the VM's address as `/32`), then run `.\scripts\deploy.ps1`
+(which spoils that run) and list them again (expected: three).
+
+```powershell
+az network nsg rule list -g rg-aks-ingress-poc --nsg-name nsg-aks-ingress-poc-agc -o table
+```
+
+During the full run, compare a few figures in `summary.md` with the files under `pattern-1\k6\`.
+
+Open for ticket 05: container-service still runs one replica, which the ramp may well show to be
+the limit. Raising it also needs `verify.ps1` to accept a page from any of the pods.

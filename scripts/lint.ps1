@@ -13,8 +13,10 @@ param(
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 Write-Step 'Bicep build'
-Invoke-Native 'az' @('bicep', 'build', '--file', (Join-Path $script:RepoRoot 'infra\main.bicep'), '--stdout') | Out-Null
-Write-Host 'infra/main.bicep builds.'
+foreach ($template in 'main.bicep', 'load-generator.bicep') {
+    Invoke-Native 'az' @('bicep', 'build', '--file', (Join-Path $script:RepoRoot "infra\$template"), '--stdout') | Out-Null
+    Write-Host "infra/$template builds."
+}
 
 Write-Step 'Helm lint and render'
 $chart = Join-Path $script:RepoRoot 'charts\container-service'

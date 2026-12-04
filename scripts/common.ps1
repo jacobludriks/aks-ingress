@@ -15,6 +15,8 @@ $script:DeploymentName = 'aks-ingress-poc'
 $script:PocHostname = 'container-service.aks-ingress-poc.internal'
 # Where new-certificates.ps1 writes certificates and private keys. Ignored by git.
 $script:CertificateDirectory = Join-Path $script:RepoRoot 'certs'
+# Where load-test.ps1 keeps what it uses to reach the load generator.
+$script:LoadGeneratorDirectory = Join-Path $script:CertificateDirectory 'load-generator'
 # The files it writes there.
 $script:CertificateFiles = 'ca.crt', 'server.crt', 'server.key', 'client.pem', 'rogue-ca.crt', 'rogue-client.pem'
 # ALB Controller and its Service Mesh Extension: the two charts are released together, so one version.

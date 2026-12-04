@@ -190,6 +190,35 @@ The other checks cover the private API server, the absence of public IPs in the 
 and strict mTLS, mTLS inside the mesh, the pinned ALB Controller versions, the Gateway API resources,
 AGC's mesh identity at the pod, Key Vault access and the NSG rules.
 
+## Load test
+
+The load generator plays the edge and calls an origin gateway directly with external-service's client
+certificate (`docs/adr/0002-load-generator-bypasses-edge-stand-in.md`). It needs a deployed
+environment, its `certs\` folder, the Windows OpenSSH client (`ssh`, `scp`, `ssh-keygen`), 4 more
+vCPUs of DSv5 quota, and a public address of this machine from which TCP 22 can go out.
+
+```powershell
+.\scripts\load-test.ps1                   # smoke: seconds per step; fails on any error or failure to connect
+.\scripts\load-test.ps1 -Mode full        # the measured profile; about two hours per pattern, at most four
+.\scripts\load-test.ps1 -Remove           # removes a load generator that was kept or left behind
+```
+
+It asks for confirmation (or takes `-ConfirmSubscriptionId`), creates a billable VM with a static
+public IP in its own VNet in the PoC resource group (`infra\load-generator.bicep`), adds the rule
+`allow-https-from-load-generator` for that one address to the origin gateway's NSG while the pattern
+is loaded, and removes the rule and the VM at the end, also after a failure. `-KeepLoadGenerator`
+leaves the VM (billed) for another run. A run of `deploy.ps1` replaces the NSG's rules, so it never
+keeps an allowance; do not run it, or `verify.ps1`, during a load test. Other parameters: `-Pattern`
+(default 1), `-Runs`, `-SteadySeconds`, `-RampStepSeconds`, `-WarmUpSeconds`, `-VmSize`,
+`-OperatorIpAddress` (SSH is admitted from it alone; left out, it is asked of api.ipify.org),
+`-OutputDirectory`.
+
+Results go to `load-results\<time>-<mode>\`: `summary.md` and `summary.json`, `run.json` (profile and
+capacity settings) and per pattern the raw k6 summaries and logs, the steps and the CPU samples of
+the cluster. They hold no keys or certificates. `.\scripts\summarise-load.ps1 -Directory <folder>`
+writes the summary again from the raw files. The limiting component it names is inferred from CPU
+use during the first step that was not sustained; check it before relying on it.
+
 ## Tear down
 
 ```powershell
