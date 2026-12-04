@@ -1,0 +1,3 @@
+time="2026-12-04T07:14:34Z" level=warning msg="Insufficient VUs, reached 2000 active VUs and cannot initialize more" executor=constant-arrival-rate scenario=step
+succeeded 21983, error rate 0, latency p50 1101.6177030000001 ms, p99 3499.36165024 ms, dropped 8019
+time="2026-12-04T07:14:46Z" level=error msg="thresholds on metrics 'latency, succeeded' have been crossed"

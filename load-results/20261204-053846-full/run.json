@@ -1,0 +1,339 @@
+{
+    "startedAt":  "2026-12-04T05:40:39.5361005Z",
+    "mode":  "full",
+    "commit":  "6efeda4",
+    "region":  "australiaeast",
+    "profile":  {
+                    "runs":  3,
+                    "steadySeconds":  15,
+                    "rampStepSeconds":  15,
+                    "warmUpSeconds":  30,
+                    "steadyRates":  [
+                                        50,
+                                        200,
+                                        500
+                                    ],
+                    "rampRates":  [
+                                      750,
+                                      1000,
+                                      1500,
+                                      2000,
+                                      3000,
+                                      4000,
+                                      5000,
+                                      6000,
+                                      8000,
+                                      10000
+                                  ],
+                    "sustainedWithin":  {
+                                            "MaxP99Milliseconds":  1000,
+                                            "MaxErrorRate":  0.01,
+                                            "MinAchieved":  0.95
+                                        },
+                    "protocol":  "HTTP/1.1"
+                },
+    "loadGenerator":  {
+                          "vmSize":  "Standard_D8s_v5",
+                          "k6":  "2.4.0",
+                          "sourceAddress":  "20.211.118.254"
+                      },
+    "cluster":  {
+                    "kubernetes":  "1.36.5",
+                    "istioRevision":  "asm-1-30",
+                    "nodePools":  [
+                                      {
+                                          "name":  "system",
+                                          "count":  2,
+                                          "vmSize":  "Standard_D4s_v5"
+                                      }
+                                  ]
+                },
+    "patterns":  {
+                     "1":  {
+                               "name":  "edge -\u003e Application Gateway for Containers -\u003e pod",
+                               "address":  "f8eehbadaufda6c8.fz26.alb.azure.com",
+                               "hostname":  "container-service.aks-ingress-poc.internal",
+                               "originCapacity":  {
+                                                      "applicationGatewayForContainers":  "scales itself; it has no capacity setting"
+                                                  },
+                               "deployments":  [
+                                                   {
+                                                       "namespace":  "container-service",
+                                                       "name":  "container-service",
+                                                       "replicas":  1
+                                                   }
+                                               ],
+                               "pods":  [
+                                            {
+                                                "namespace":  "container-service",
+                                                "name":  "container-service-6894768c5f-dnflc",
+                                                "node":  "aks-system-26621352-vmss000000",
+                                                "containers":  [
+                                                                   {
+                                                                       "name":  "container-service",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "memory":  "256Mi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   },
+                                                                   {
+                                                                       "name":  "istio-validation",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   },
+                                                                   {
+                                                                       "name":  "istio-proxy",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   }
+                                                               ]
+                                            }
+                                        ],
+                               "status":  "done"
+                           },
+                     "2":  {
+                               "name":  "edge -\u003e Application Gateway -\u003e Istio ingress gateway -\u003e pod",
+                               "address":  "20.5.122.79",
+                               "hostname":  "pattern-2.aks-ingress-poc.internal",
+                               "originCapacity":  {
+                                                      "applicationGatewaySku":  "Standard_v2",
+                                                      "autoscaleMinInstances":  2,
+                                                      "autoscaleMaxInstances":  10
+                                                  },
+                               "deployments":  [
+                                                   {
+                                                       "namespace":  "container-service",
+                                                       "name":  "container-service",
+                                                       "replicas":  1
+                                                   },
+                                                   {
+                                                       "namespace":  "aks-istio-ingress",
+                                                       "name":  "aks-istio-ingressgateway-internal-asm-1-30",
+                                                       "replicas":  2
+                                                   }
+                                               ],
+                               "pods":  [
+                                            {
+                                                "namespace":  "container-service",
+                                                "name":  "container-service-6894768c5f-dnflc",
+                                                "node":  "aks-system-26621352-vmss000000",
+                                                "containers":  [
+                                                                   {
+                                                                       "name":  "container-service",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "memory":  "256Mi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   },
+                                                                   {
+                                                                       "name":  "istio-validation",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   },
+                                                                   {
+                                                                       "name":  "istio-proxy",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   }
+                                                               ]
+                                            },
+                                            {
+                                                "namespace":  "aks-istio-ingress",
+                                                "name":  "aks-istio-ingressgateway-internal-asm-1-30-574db6897c-q2ddd",
+                                                "node":  "aks-system-26621352-vmss000000",
+                                                "containers":  [
+                                                                   {
+                                                                       "name":  "istio-proxy",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   }
+                                                               ]
+                                            },
+                                            {
+                                                "namespace":  "aks-istio-ingress",
+                                                "name":  "aks-istio-ingressgateway-internal-asm-1-30-574db6897c-vwqqf",
+                                                "node":  "aks-system-26621352-vmss000000",
+                                                "containers":  [
+                                                                   {
+                                                                       "name":  "istio-proxy",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   }
+                                                               ]
+                                            }
+                                        ],
+                               "status":  "done"
+                           },
+                     "3":  {
+                               "name":  "edge -\u003e Application Gateway -\u003e API Management -\u003e Istio ingress gateway -\u003e pod",
+                               "address":  "20.5.122.79",
+                               "hostname":  "pattern-3.aks-ingress-poc.internal",
+                               "originCapacity":  {
+                                                      "applicationGatewaySku":  "Standard_v2",
+                                                      "autoscaleMinInstances":  2,
+                                                      "autoscaleMaxInstances":  10,
+                                                      "apiManagementSku":  "StandardV2",
+                                                      "apiManagementUnits":  1
+                                                  },
+                               "deployments":  [
+                                                   {
+                                                       "namespace":  "container-service",
+                                                       "name":  "container-service",
+                                                       "replicas":  1
+                                                   },
+                                                   {
+                                                       "namespace":  "aks-istio-ingress",
+                                                       "name":  "aks-istio-ingressgateway-internal-asm-1-30",
+                                                       "replicas":  2
+                                                   }
+                                               ],
+                               "pods":  [
+                                            {
+                                                "namespace":  "container-service",
+                                                "name":  "container-service-6894768c5f-dnflc",
+                                                "node":  "aks-system-26621352-vmss000000",
+                                                "containers":  [
+                                                                   {
+                                                                       "name":  "container-service",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "memory":  "256Mi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   },
+                                                                   {
+                                                                       "name":  "istio-validation",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   },
+                                                                   {
+                                                                       "name":  "istio-proxy",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   }
+                                                               ]
+                                            },
+                                            {
+                                                "namespace":  "aks-istio-ingress",
+                                                "name":  "aks-istio-ingressgateway-internal-asm-1-30-574db6897c-q2ddd",
+                                                "node":  "aks-system-26621352-vmss000000",
+                                                "containers":  [
+                                                                   {
+                                                                       "name":  "istio-proxy",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   }
+                                                               ]
+                                            },
+                                            {
+                                                "namespace":  "aks-istio-ingress",
+                                                "name":  "aks-istio-ingressgateway-internal-asm-1-30-574db6897c-vwqqf",
+                                                "node":  "aks-system-26621352-vmss000000",
+                                                "containers":  [
+                                                                   {
+                                                                       "name":  "istio-proxy",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   }
+                                                               ]
+                                            }
+                                        ],
+                               "status":  "done"
+                           }
+                 },
+    "finishedAt":  "2026-12-04T07:28:04.9515496Z"
+}
