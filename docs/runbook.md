@@ -226,7 +226,7 @@ vCPUs of DSv5 quota, and a public address of this machine from which TCP 22 can 
 
 ```powershell
 .\scripts\load-test.ps1                   # smoke: seconds per step; fails on any error or failure to connect
-.\scripts\load-test.ps1 -Mode full        # the measured profile; about two hours per pattern, at most four
+.\scripts\load-test.ps1 -Mode full        # the measured profile; about 35 to 45 minutes per pattern
 .\scripts\load-test.ps1 -Pattern 1,2      # patterns 1 and 2, one after the other (default: 1)
 .\scripts\load-test.ps1 -Remove           # removes a load generator that was kept or left behind
 ```

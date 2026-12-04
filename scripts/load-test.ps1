@@ -9,7 +9,8 @@ Needs a deployed environment, the certs folder that deployment used, and ssh.
 smoke (default): a few seconds per payload size and connection mode; fails on any error response or
 failure to connect. full: the smoke steps, a warm-up, then each run with 50, 200 and 500 requests
 per second and a ramp to saturation, for both payload sizes, with reused connections and with a new
-mTLS handshake per request. Takes about two hours per pattern, at most four.
+mTLS handshake per request. Takes about 35 to 45 minutes per pattern. Steps are short, so p99 and the inferred limiting
+component rest on few samples; lengthen them with -SteadySeconds and -RampStepSeconds.
 
 .PARAMETER Pattern
 Numbers of the ingress patterns to measure, in order; see scripts\load-patterns.ps1.
@@ -42,11 +43,11 @@ param(
     [ValidateRange(1, 9)]
     [int]$Runs = 3,
     [ValidateRange(10, 600)]
-    [int]$SteadySeconds = 60,
+    [int]$SteadySeconds = 15,
     [ValidateRange(10, 600)]
-    [int]$RampStepSeconds = 60,
+    [int]$RampStepSeconds = 15,
     [ValidateRange(10, 600)]
-    [int]$WarmUpSeconds = 120,
+    [int]$WarmUpSeconds = 30,
     [string]$OperatorIpAddress,
     [string]$OutputDirectory,
     [switch]$KeepLoadGenerator,

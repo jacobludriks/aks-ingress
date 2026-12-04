@@ -71,3 +71,11 @@ During the full run, compare a few figures in `summary.md` with the files under 
 
 Open for ticket 05: container-service still runs one replica, which the ramp may well show to be
 the limit. Raising it also needs `verify.ps1` to accept a page from any of the pods.
+
+### 2026-12-04: shorter load profile (user's decision)
+
+The first full run was stopped part-way: the user did not want load tests to take about two hours per
+pattern and chose about 30 to 35 minutes. The defaults are now 15 s per fixed rate and ramp step, a
+30 s warm-up (15 s for its second and third parts) and 3 s between steps (10 s after one that was not
+sustained). Rates, payload sizes, connection modes and the median of three runs are unchanged. The
+cost: p99 rests on fewer samples, and the limiting component is inferred from fewer CPU samples.
