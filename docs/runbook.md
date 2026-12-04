@@ -227,6 +227,7 @@ vCPUs of DSv5 quota, and a public address of this machine from which TCP 22 can 
 ```powershell
 .\scripts\load-test.ps1                   # smoke: seconds per step; fails on any error or failure to connect
 .\scripts\load-test.ps1 -Mode full        # the measured profile; about two hours per pattern, at most four
+.\scripts\load-test.ps1 -Pattern 1,2      # patterns 1 and 2, one after the other (default: 1)
 .\scripts\load-test.ps1 -Remove           # removes a load generator that was kept or left behind
 ```
 
@@ -235,8 +236,10 @@ public IP in its own VNet in the PoC resource group (`infra\load-generator.bicep
 `allow-https-from-load-generator` for that one address to the origin gateway's NSG while the pattern
 is loaded, and removes the rule and the VM at the end, also after a failure. `-KeepLoadGenerator`
 leaves the VM (billed) for another run. A run of `deploy.ps1` replaces the NSG's rules, so it never
-keeps an allowance; do not run it, or `verify.ps1`, during a load test. Other parameters: `-Pattern`
-(default 1), `-Runs`, `-SteadySeconds`, `-RampStepSeconds`, `-WarmUpSeconds`, `-VmSize`,
+keeps an allowance; do not run it, or `verify.ps1`, during a load test. (The NSG check of pattern 2
+accepts the rule while it names the load generator's address; that of pattern 1 does not.) Pattern 2
+is called at Application Gateway's public address as `pattern-2.aks-ingress-poc.internal`. Other
+parameters: `-Runs`, `-SteadySeconds`, `-RampStepSeconds`, `-WarmUpSeconds`, `-VmSize`,
 `-OperatorIpAddress` (SSH is admitted from it alone; left out, it is asked of api.ipify.org),
 `-OutputDirectory`.
 

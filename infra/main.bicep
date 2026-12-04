@@ -68,6 +68,9 @@ module externalService 'modules/external-service.bicep' = {
   }
 }
 
+// The load generator is deliberately in neither allowlist below: scripts/load-test.ps1 adds a rule of
+// its own to the NSG of the origin gateway under load, and deploying these modules replaces an NSG's
+// rules, so that no allowance outlives a redeployment.
 module agcNsg 'modules/agc-nsg.bicep' = {
   name: 'agc-nsg'
   params: {

@@ -25,5 +25,23 @@ function Get-LoadPatterns([hashtable]$Outputs) {
                 @{ applicationGatewayForContainers = 'scales itself; it has no capacity setting' }
             }
         }
+        2 = @{
+            Name              = 'edge -> Application Gateway -> Istio ingress gateway -> pod'
+            Address           = $Outputs.appGatewayPublicIp
+            Hostname          = $script:PocPattern2Hostname
+            Subnet            = $Outputs.appGatewaySubnetName
+            # 105 and 110 are the platform's rules in this NSG (modules/app-gateway-nsg.bicep).
+            NsgRulePriority   = 101
+            Namespaces        = @((Get-ChartValue 'namespace'), (Get-ChartValue 'ingressNamespace'))
+            GetOriginCapacity = {
+                param($ResourceGroup, $Outputs)
+                $gateway = Invoke-AzJson @('network', 'application-gateway', 'show', '-g', $ResourceGroup, '-n', $Outputs.appGatewayName)
+                [ordered]@{
+                    applicationGatewaySku  = $gateway.sku.name
+                    autoscaleMinInstances  = $gateway.autoscaleConfiguration.minCapacity
+                    autoscaleMaxInstances  = $gateway.autoscaleConfiguration.maxCapacity
+                }
+            }
+        }
     }
 }

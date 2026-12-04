@@ -25,6 +25,10 @@ $script:CertificateFiles = 'ca.crt', 'server.crt', 'server.key', 'client.pem', '
     'pattern-2-ingress.crt', 'pattern-2-ingress.key'
 # Where load-test.ps1 keeps what it uses to reach the load generator.
 $script:LoadGeneratorDirectory = Join-Path $script:CertificateDirectory 'load-generator'
+# The NSG rule that admits the load generator at an origin gateway, only while it is under load, and
+# the public IP whose address that rule names (infra/load-generator.bicep).
+$script:LoadRuleName = 'allow-https-from-load-generator'
+$script:LoadPublicIpName = 'pip-aks-ingress-poc-load'
 # ALB Controller and its Service Mesh Extension: the two charts are released together, so one version.
 $script:AlbVersion = '1.13.1'
 $script:AlbChartRepository = 'oci://mcr.microsoft.com/application-lb/charts'

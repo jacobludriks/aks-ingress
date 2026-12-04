@@ -4,16 +4,16 @@
 $script:K6Version = '2.4.0'
 # Of k6-v2.4.0-linux-amd64.tar.gz, from the release's checksums file.
 $script:K6Sha256 = '5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87'
-# The rule that admits the load generator at an origin gateway. A deployment of main.bicep replaces
-# an NSG's rules, so one that a broken run left behind does not outlive it.
-$script:LoadRuleName = 'allow-https-from-load-generator'
+# The rule that admits the load generator ($script:LoadRuleName, in common.ps1) is not in
+# main.bicep: a deployment of it replaces an NSG's rules, so one that a broken run left behind does
+# not outlive it.
 $script:LoadUser = 'azureuser'
 # The resources infra/load-generator.bicep creates, in the order in which they can be deleted.
 $script:LoadResources = @(
     @{ Type = 'Microsoft.Compute/virtualMachines'; Name = 'vm-aks-ingress-poc-load'; Delete = @('vm', 'delete', '--yes') }
     @{ Type = 'Microsoft.Compute/disks'; Name = 'osdisk-aks-ingress-poc-load'; Delete = @('disk', 'delete', '--yes') }
     @{ Type = 'Microsoft.Network/networkInterfaces'; Name = 'nic-aks-ingress-poc-load'; Delete = @('network', 'nic', 'delete') }
-    @{ Type = 'Microsoft.Network/publicIPAddresses'; Name = 'pip-aks-ingress-poc-load'; Delete = @('network', 'public-ip', 'delete') }
+    @{ Type = 'Microsoft.Network/publicIPAddresses'; Name = $script:LoadPublicIpName;Delete = @('network', 'public-ip', 'delete') }
     @{ Type = 'Microsoft.Network/virtualNetworks'; Name = 'vnet-aks-ingress-poc-load'; Delete = @('network', 'vnet', 'delete') }
     @{ Type = 'Microsoft.Network/networkSecurityGroups'; Name = 'nsg-aks-ingress-poc-load'; Delete = @('network', 'nsg', 'delete') }
 )

@@ -54,11 +54,15 @@ unticked boxes all need Azure. `deploy.ps1` was not run, not even as far as its 
   that is not container-service's, where pattern 1 expects a TLS alert.
 - `X-Forwarded-For` is not rewritten, so Application Gateway's port stays in the third hop.
 
-**Merging with ticket 02:** the load generator's address must also go into
-`allowedSourceAddresses` of the `appGatewayNsg` module in `infra/main.bicep`, and into the expected
-rules of the NSG check in `scripts/verify-pattern-2.ps1`. A load test of pattern 2 needs
-`https://<appGatewayPublicIp>` with SNI and Host `pattern-2.aks-ingress-poc.internal`. That
-certificate and `ca.crt` come from the same set as pattern 1's.
+**Merged with ticket 02:** pattern 2 is entry 2 of `scripts/load-patterns.ps1`
+(`https://<appGatewayPublicIp>`, SNI and Host `pattern-2.aks-ingress-poc.internal`). The load
+generator is admitted as for pattern 1: `load-test.ps1` adds `allow-https-from-load-generator`
+(priority 101) to the Application Gateway subnet's NSG while the pattern is loaded. Its address is
+deliberately not in `allowedSourceAddresses` of the `appGatewayNsg` module, so a redeployment
+replaces the rules and keeps no allowance. The NSG check in `scripts/verify-pattern-2.ps1` accepts
+that rule only with the address of the load generator's public IP. The smoke control step concerns
+the server certificate only, so Application Gateway's HTTP 400 for bad client certificates does not
+affect it. Not run in Azure: `.\scripts\load-test.ps1 -Pattern 2`.
 
 ### To run in Azure (after the user's go-ahead)
 

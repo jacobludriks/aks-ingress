@@ -72,26 +72,36 @@ Test-Criterion 'Application Gateway is Standard_v2 without WAF, autoscales from 
     "Standard_v2, instances $minimum to $($gateway.autoscaleConfiguration.maxCapacity); $($listeners.Count) HTTPS listener(s) requiring a client certificate; backend over HTTPS as $($pattern2.hostName), verified against a trusted root certificate"
 }
 
-Test-Criterion "The NSG on the Application Gateway subnet admits HTTPS only from external-service's possible outbound addresses" {
+Test-Criterion "The NSG on the Application Gateway subnet admits HTTPS only from external-service's possible outbound addresses and a load generator under test" {
     if (-not $script:WebApp) { throw 'external-service was not found.' }
     $subnet = Invoke-AzJson @('network', 'vnet', 'subnet', 'show', '-g', $ResourceGroup, '--vnet-name', $outputs.vnetName, '-n', $outputs.appGatewaySubnetName)
     if (-not $subnet.PSObject.Properties['networkSecurityGroup'] -or -not $subnet.networkSecurityGroup) { throw 'The subnet has no network security group.' }
     $nsg = Invoke-AzJson @('network', 'nsg', 'show', '-g', $ResourceGroup, '-n', ($subnet.networkSecurityGroup.id -split '/')[-1])
     $outboundDenies = @($nsg.securityRules | Where-Object { $_.direction -eq 'Outbound' -and $_.access -eq 'Deny' })
     if ($outboundDenies.Count -gt 0) { throw "The NSG has outbound deny rules: $(($outboundDenies | ForEach-Object { $_.name }) -join ', ')" }
-    # Every admitted caller: external-service, and nothing else.
+    # Every admitted caller: external-service and, while load-test.ps1 loads this pattern, the load
+    # generator's one address. Its rule counts only if it names the address that exists now.
     $callers = @(Get-OutboundAddresses $script:WebApp) -join ', '
+    $generator = $null
+    if (@($nsg.securityRules | Where-Object { $_.name -eq $script:LoadRuleName }).Count -gt 0) {
+        $generator = @(Invoke-AzJson @('network', 'public-ip', 'list', '-g', $ResourceGroup) | ForEach-Object { $_ } |
+            Where-Object { $_.name -eq $script:LoadPublicIpName } | ForEach-Object { $_.ipAddress })[0]
+        if (-not $generator) { throw "The rule $($script:LoadRuleName) is there, but no load generator is. Remove it: .\scripts\load-test.ps1 -Remove" }
+    }
     $expected = @(
         "Allow Tcp from $callers to 443"
+        if ($generator) { "Allow Tcp from $generator/32 to 443" }
         'Allow Tcp from GatewayManager to 65200-65535'
         'Allow * from AzureLoadBalancer to *'
         'Deny * from * to *'
     )
-    $actual = @($nsg.securityRules | Where-Object { $_.direction -eq 'Inbound' } | Sort-Object priority | ForEach-Object {
+    $admitted = "external-service's addresses"
+    if ($generator) { $admitted += " and the load generator under test, $generator" }
+    $actual =@($nsg.securityRules | Where-Object { $_.direction -eq 'Inbound' } | Sort-Object priority | ForEach-Object {
         "$($_.access) $($_.protocol) from $(Get-RuleValues $_ 'sourceAddressPrefix', 'sourceAddressPrefixes') to $(Get-RuleValues $_ 'destinationPortRange', 'destinationPortRanges')"
     })
     if (($actual -join "`n") -ne ($expected -join "`n")) { throw "Inbound rules are:`n$($actual -join "`n")`nExpected:`n$($expected -join "`n")" }
-    "$($nsg.name): TCP 443 from external-service's addresses, the platform's GatewayManager and AzureLoadBalancer rules, all other inbound denied, no outbound deny rule"
+    "$($nsg.name): TCP 443 from $admitted, the platform's GatewayManager and AzureLoadBalancer rules, all other inbound denied, no outbound deny rule"
 }
 
 Test-Criterion 'The Istio ingress gateway has only a private address, keeps the caller''s source address and runs a fixed number of replicas' {

@@ -73,7 +73,9 @@ while IFS=$'\t' read -r id phase run payload connection rate seconds max_errors 
   if [ "$phase" != smoke ] && [ "$phase" != control ] && [ -n "$smoke_failures" ]; then break; fi
   address=$(resolve)
   [ -n "$address" ] || fail "$target does not resolve"
-  # The control step trusts only the rogue CA, so every request must be refused by k6 itself.
+  # The control step trusts only the rogue CA, so every request must be refused by k6 itself. It is
+  # about the server certificate, so it does not depend on how an origin gateway refuses a client
+  # certificate (a TLS alert from one, HTTP 400 from Application Gateway).
   ca=certs/ca.crt
   if [ "$phase" = control ]; then ca=certs/rogue-ca.crt; fi
 
