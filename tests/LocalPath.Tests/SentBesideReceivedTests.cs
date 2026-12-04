@@ -16,9 +16,9 @@ public class SentBesideReceivedTests
         Assert.Contains(("x-anything-else", "kept as sent"), sent);
         // Added by AGC after external-service sent the request.
         Assert.DoesNotContain(sent, header => header.Name == "x-request-id");
-        Assert.Contains(("x-request-id", FakeAgc.RequestId), page.ReceivedHeaders);
+        Assert.Contains(("x-request-id", FakeOriginGateway.RequestId), page.ReceivedHeaders);
         // Apart from the headers AGC sets, nothing arrives that is not listed as sent.
-        string[] setByAgc = ["x-forwarded-for", "x-forwarded-proto", "x-request-id", "x-azure-ja4-fingerprint"];
+        string[] setByAgc = ["x-forwarded-for", "x-forwarded-proto", "x-request-id", "x-azure-ja4-fingerprint", "x-ingress-pattern"];
         Assert.Equal(
             sent.Where(header => !setByAgc.Contains(header.Name)).Order(),
             page.ReceivedHeaders.Where(header => !setByAgc.Contains(header.Name)).Order());

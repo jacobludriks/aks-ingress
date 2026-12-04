@@ -12,7 +12,7 @@ public class ConnectionDetailTests
         var page = await path.BrowseAsync("/", ("X-Forwarded-Client-Cert", meshCertificate));
 
         Assert.Equal("https", page.ReceivedText("x-forwarded-proto"));
-        Assert.Equal(FakeAgc.RequestId, page.ReceivedText("x-request-id"));
+        Assert.Equal(FakeOriginGateway.RequestId, page.ReceivedText("x-request-id"));
         Assert.Equal(meshCertificate, page.ReceivedText("x-forwarded-client-cert"));
     }
 

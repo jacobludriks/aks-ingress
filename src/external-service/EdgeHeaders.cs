@@ -11,12 +11,12 @@ namespace ExternalService;
 /// </param>
 internal sealed record EdgeOptions(bool FrontEndSuppliesClientAddress);
 
-/// <summary>The request headers external-service sends to AGC, as an edge provider would set them.</summary>
+/// <summary>The request headers external-service sends to an origin gateway, as an edge provider would set them.</summary>
 internal static class EdgeHeaders
 {
     private const string ForwardedFor = "X-Forwarded-For";
 
-    // These describe the browser's connection to external-service, not the one to AGC. Accept-Encoding
+    // These describe the browser's connection to external-service, not the one to the origin gateway. Accept-Encoding
     // is dropped too, so the returned page arrives uncompressed and can be shown.
     private static readonly string[] NotForwarded =
     [
@@ -26,7 +26,7 @@ internal static class EdgeHeaders
 
     // What App Service's front end was seen to add to a request, and the client certificate it adds
     // when asked to. An edge provider would not receive these from a browser. X-Forwarded-For is
-    // handled separately. AGC sets its own X-Forwarded-Proto.
+    // handled separately. The path behind the origin gateway sets its own X-Forwarded-Proto.
     private static readonly string[] AddedByFrontEnd =
     [
         "CLIENT-IP", "X-Client-IP", "X-Client-Port", "DISGUISED-HOST", "WAS-DEFAULT-HOSTNAME",

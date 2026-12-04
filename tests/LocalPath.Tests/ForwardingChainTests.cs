@@ -38,7 +38,7 @@ public class ForwardingChainTests
     public async Task A_chain_with_one_entry_gets_no_end_user_label()
     {
         await using var path = await LocalPathHarness.StartAsync(
-            new LocalPathOptions { ForwardedForFromAgc = "198.51.100.7" });
+            new LocalPathOptions { ForwardedForFromGateway = "198.51.100.7" });
 
         var page = await path.BrowseAsync();
 
@@ -52,7 +52,7 @@ public class ForwardingChainTests
     public async Task An_empty_chain_gets_no_hops_or_labels(string forwardedFor)
     {
         await using var path = await LocalPathHarness.StartAsync(
-            new LocalPathOptions { ForwardedForFromAgc = forwardedFor });
+            new LocalPathOptions { ForwardedForFromGateway = forwardedFor });
 
         var page = await path.BrowseAsync();
 

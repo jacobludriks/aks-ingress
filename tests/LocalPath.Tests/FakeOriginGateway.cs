@@ -11,16 +11,22 @@ using Microsoft.Extensions.Logging;
 namespace LocalPath.Tests;
 
 /// <summary>
-/// Stands in for Application Gateway for Containers: serves TLS, requires a client certificate from the
-/// test CA, adds the forwarding headers and forwards to container-service. Like real AGC it refuses a
-/// missing or untrusted client certificate during TLS. It can instead refuse with HTTP 400, which real
-/// AGC was not seen to do, so that a test can read which certificate was offered. Unlike real AGC it
-/// does not list the issuers it accepts (SChannel will not without machine settings). It proves
-/// nothing about real AGC.
+/// Stands in for the origin gateway of one ingress pattern and the private path behind it: serves TLS,
+/// requires a client certificate from the test CA, adds the forwarding headers as that pattern's chain
+/// would and forwards to container-service. Like real AGC it refuses a missing or untrusted client
+/// certificate during TLS. It can instead refuse with HTTP 400, which real AGC was not seen to do, so
+/// that a test can read which certificate was offered. Unlike real AGC it does not list the issuers it
+/// accepts (SChannel will not without machine settings). The chains of patterns 2 and 3 have not been
+/// observed in Azure. It proves nothing about real AGC, Application Gateway, API Management or Istio.
 /// </summary>
-public sealed class FakeAgc : IAsyncDisposable
+public sealed class FakeOriginGateway : IAsyncDisposable
 {
-    public const string RequestId = "fake-agc-request-id";
+    public const string RequestId = "fake-request-id";
+
+    /// <summary>Made-up private addresses at which the later hops of patterns 2 and 3 see each other.</summary>
+    public const string ApplicationGatewayAddress = "10.0.4.4";
+
+    public const string ApiManagementAddress = "10.0.5.4";
 
     /// <summary>Real AGC adds the TLS fingerprint of its caller.</summary>
     private const string Fingerprint = "fake-agc-ja4-fingerprint";
@@ -29,7 +35,7 @@ public sealed class FakeAgc : IAsyncDisposable
     private readonly HttpClient _backend;
     private readonly X509Certificate2 _serverCertificate;
 
-    private FakeAgc(WebApplication app, HttpClient backend, X509Certificate2 serverCertificate)
+    private FakeOriginGateway(WebApplication app, HttpClient backend, X509Certificate2 serverCertificate)
     {
         _app = app;
         _backend = backend;
@@ -38,12 +44,14 @@ public sealed class FakeAgc : IAsyncDisposable
 
     public int Port => new Uri(_app.Urls.Single()).Port;
 
-    public static async Task<FakeAgc> StartAsync(
+    public static async Task<FakeOriginGateway> StartAsync(
+        int pattern,
         Uri backendAddress,
         string hostname,
         X509Certificate2 serverCertificate,
         X509Certificate2 clientCa,
         string? forwardedForOverride,
+        string? patternHeaderOverride,
         bool refuseClientCertificatesWithHttp400)
     {
         var builder = WebApplication.CreateBuilder();
@@ -84,10 +92,10 @@ public sealed class FakeAgc : IAsyncDisposable
         };
         app.Run(context =>
             context.Connection.ClientCertificate is { } presented && IsSignedBy(presented, clientCa)
-                ? ForwardAsync(context, backend, forwardedForOverride)
+                ? ForwardAsync(context, pattern, backend, forwardedForOverride, patternHeaderOverride)
                 : RefuseAsync(context));
         await app.StartAsync();
-        return new FakeAgc(app, backend, serverCertificate);
+        return new FakeOriginGateway(app, backend, serverCertificate);
     }
 
     private static Task RefuseAsync(HttpContext context)
@@ -97,17 +105,35 @@ public sealed class FakeAgc : IAsyncDisposable
             $"Refused: {context.Connection.ClientCertificate?.Subject ?? "no client certificate"}");
     }
 
-    private static async Task ForwardAsync(HttpContext context, HttpClient backend, string? forwardedForOverride)
+    private static async Task ForwardAsync(
+        HttpContext context, int pattern, HttpClient backend, string? forwardedForOverride, string? patternHeaderOverride)
     {
         var headers = context.Request.Headers;
         var peer = context.Connection.RemoteIpAddress!.ToString();
+        // Application Gateway appends its caller with the port.
+        var peerAndPort = $"{peer}:{context.Connection.RemotePort}";
+        string[] appended = pattern switch
+        {
+            1 => [peer],
+            2 => [peerAndPort, ApplicationGatewayAddress],
+            _ => [peerAndPort, ApplicationGatewayAddress, ApiManagementAddress],
+        };
         var received = string.Join(", ", headers["X-Forwarded-For"].ToArray());
         // Real AGC appends after a bare comma, without a space.
-        headers["X-Forwarded-For"] = forwardedForOverride ?? (received.Length == 0 ? peer : $"{received},{peer}");
-        // These two replace whatever the caller sent.
+        headers["X-Forwarded-For"] = forwardedForOverride
+            ?? string.Join(',', received.Length == 0 ? appended : appended.Prepend(received));
+        // These replace whatever the caller sent. The last is how container-service learns the pattern.
         headers["X-Forwarded-Proto"] = "https";
         headers["X-Request-Id"] = RequestId;
-        headers["X-Azure-JA4-Fingerprint"] = Fingerprint;
+        headers["X-Ingress-Pattern"] = patternHeaderOverride ?? pattern.ToString();
+        if (patternHeaderOverride is "")
+        {
+            headers.Remove("X-Ingress-Pattern");
+        }
+        if (pattern == 1)
+        {
+            headers["X-Azure-JA4-Fingerprint"] = Fingerprint;
+        }
 
         using var request = new HttpRequestMessage(
             HttpMethod.Get,

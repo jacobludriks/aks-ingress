@@ -24,7 +24,7 @@ public sealed class GeneratedCertificateTests(GeneratedCertificates generated) :
         await using var path = await LocalPathHarness.StartAsync(new()
         {
             CertificateDirectory = generated.Directory,
-            AgcRefusesClientCertificatesWithHttp400 = true,
+            GatewayRefusesClientCertificatesWithHttp400 = true,
         });
 
         var page = await path.BrowseAsync("/?client-certificate=rogue");
