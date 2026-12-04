@@ -1,0 +1,11 @@
+Admitted: 20.92.93.135 (20.92.93.135) answers as pattern-2.aks-ingress-poc.internal
+control-run0-1kb-new-2: control run 0, 1kb, new connections, 2/s for 5s
+time="2026-12-04T01:16:25Z" level=error msg="thresholds on metrics 'errors' have been crossed"
+smoke-run0-1kb-reused-10: smoke run 0, 1kb, reused connections, 10/s for 10s
+succeeded 100, error rate 0, latency p50 3.0509205 ms, p99 15.824687240000003 ms, dropped 0
+smoke-run0-1kb-new-10: smoke run 0, 1kb, new connections, 10/s for 10s
+succeeded 101, error rate 0, latency p50 9.256484 ms, p99 20.420695 ms, dropped 0
+smoke-run0-100kb-reused-10: smoke run 0, 100kb, reused connections, 10/s for 10s
+succeeded 101, error rate 0, latency p50 5.3669080000000005 ms, p99 19.578575999999998 ms, dropped 0
+smoke-run0-100kb-new-10: smoke run 0, 100kb, new connections, 10/s for 10s
+succeeded 101, error rate 0, latency p50 11.430679 ms, p99 18.960247000000003 ms, dropped 0

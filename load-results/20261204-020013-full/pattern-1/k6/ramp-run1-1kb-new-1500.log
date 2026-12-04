@@ -1,0 +1,2 @@
+succeeded 18855, error rate 0, latency p50 555.460444 ms, p99 848.5371429999999 ms, dropped 3647
+time="2026-12-04T02:10:26Z" level=error msg="thresholds on metrics 'succeeded' have been crossed"

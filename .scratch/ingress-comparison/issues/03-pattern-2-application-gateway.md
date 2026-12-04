@@ -4,19 +4,19 @@
 
 **Blocked by:** 01 (Choose an ingress pattern on the local path)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 Needs billable Azure resources: check vCPU quota and remaining credit, show the estimate and get the user's go-ahead first. Tear down afterwards.
 
 - [x] Current documentation checked on whether Application Gateway can present a client certificate to a backend; used if supported, otherwise recorded here as a gap. Go back to the user before any other change of design
-- [ ] Application Gateway has a public frontend, requires a client certificate from the private CA, and autoscales from 2 capacity units
-- [ ] Its NSG admits HTTPS only from the edge stand-in, plus the platform traffic Application Gateway requires
-- [ ] The connection into the cluster is TLS with the server certificate verified against the private CA; ingress gateway to pod is mesh mTLS under `STRICT`
-- [ ] The ingress gateway has only a private address and accepts this pattern only from Application Gateway's subnet
+- [x] Application Gateway has a public frontend, requires a client certificate from the private CA, and autoscales from 2 capacity units
+- [x] Its NSG admits HTTPS only from the edge stand-in, plus the platform traffic Application Gateway requires
+- [x] The connection into the cluster is TLS with the server certificate verified against the private CA; ingress gateway to pod is mesh mTLS under `STRICT`
+- [x] The ingress gateway has only a private address and accepts this pattern only from Application Gateway's subnet
 - [x] The certificate script produces the new certificates, including when an older set already exists
-- [ ] The real forwarding chain is observed and recorded here, and hop labels and the local imitation match it
-- [ ] The verify script passes for patterns 1 and 2: full client chain, rejected certificates, unlisted source blocked, ingress gateway unreachable from the internet, no public IP in the cluster
-- [ ] The deploy script names the new billable resources before confirmation, and teardown removes them
+- [x] The real forwarding chain is observed and recorded here, and hop labels and the local imitation match it
+- [x] The verify script passes for patterns 1 and 2: full client chain, rejected certificates, unlisted source blocked, ingress gateway unreachable from the internet, no public IP in the cluster
+- [x] The deploy script names the new billable resources before confirmation, and teardown removes them
 
 ## Comments
 
@@ -125,3 +125,26 @@ To observe and record here:
    gateway picks up the Secret `ingress-pattern-2-tls` there.
 8. The property names `verify-pattern-2.ps1` reads from `az` (ARM gateway, backend health, node load
    balancers) are as mocked.
+
+### 2026-12-04: run in Azure
+
+Deployed from nothing, verified (24 passed), redeployed over the running environment, verified again
+(24 passed) and torn down; afterwards no resource group, Application Gateway, public IP or
+soft-deleted Key Vault was listed. `deploy.ps1` printed the new resources in its confirmation text
+(confirmed with `-ConfirmSubscriptionId`).
+
+Observed forwarding chain at the pod, left to right, with a client-supplied entry first:
+`192.0.2.1, <end user>, <external-service outbound address>:<port>,10.0.5.5`
+(Application Gateway instance, appended by the ingress gateway). It matches the assumed labels.
+
+Headers also added on the way: `x-original-host` (the name Application Gateway was called by),
+`x-original-url`, `x-forwarded-port`, `x-appgw-trace-id`, `x-azure-ja4-fingerprint`,
+`x-envoy-external-address`, `x-envoy-attempt-count`; `Host` at the pod is
+`ingress-2.aks-ingress-poc.internal`. `X-Forwarded-Client-Cert` names
+`.../ns/aks-istio-ingress/sa/aks-istio-ingressgateway-internal`.
+
+A missing certificate got HTTP 400 `No required SSL certificate was sent`, a rogue one HTTP 400
+`The SSL certificate error`. None of the assumptions listed above as at risk failed.
+
+Teardown took about 65 minutes: an Azure-initiated VM Agent rolling upgrade of the node scale set
+blocked three attempts to delete the cluster before the script's retries got through.

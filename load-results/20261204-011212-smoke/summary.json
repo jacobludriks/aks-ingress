@@ -1,0 +1,422 @@
+{
+    "startedAt":  "2026-12-04T01:14:01.6910703Z",
+    "mode":  "smoke",
+    "commit":  "9781aea-dirty",
+    "region":  "australiaeast",
+    "profile":  {
+                    "runs":  0,
+                    "steadySeconds":  60,
+                    "rampStepSeconds":  60,
+                    "warmUpSeconds":  120,
+                    "steadyRates":  [
+                                        50,
+                                        200,
+                                        500
+                                    ],
+                    "rampRates":  [
+                                      750,
+                                      1000,
+                                      1500,
+                                      2000,
+                                      3000,
+                                      4000,
+                                      5000,
+                                      6000,
+                                      8000,
+                                      10000
+                                  ],
+                    "sustainedWithin":  {
+                                            "MaxP99Milliseconds":  1000,
+                                            "MaxErrorRate":  0.01,
+                                            "MinAchieved":  0.95
+                                        },
+                    "protocol":  "HTTP/1.1"
+                },
+    "loadGenerator":  {
+                          "vmSize":  "Standard_D4s_v5",
+                          "k6":  "2.4.0",
+                          "sourceAddress":  "20.211.179.203"
+                      },
+    "cluster":  {
+                    "kubernetes":  "1.36.5",
+                    "istioRevision":  "asm-1-30",
+                    "nodePools":  [
+                                      {
+                                          "name":  "system",
+                                          "count":  2,
+                                          "vmSize":  "Standard_D4s_v5"
+                                      }
+                                  ]
+                },
+    "patterns":  {
+                     "1":  {
+                               "name":  "edge -\u003e Application Gateway for Containers -\u003e pod",
+                               "status":  "done",
+                               "originCapacity":  {
+                                                      "applicationGatewayForContainers":  "scales itself; it has no capacity setting"
+                                                  },
+                               "deployments":  [
+                                                   {
+                                                       "namespace":  "container-service",
+                                                       "name":  "container-service",
+                                                       "replicas":  1
+                                                   }
+                                               ],
+                               "pods":  [
+                                            {
+                                                "namespace":  "container-service",
+                                                "name":  "container-service-6d59bf578-nspsq",
+                                                "node":  "aks-system-22709556-vmss000001",
+                                                "containers":  [
+                                                                   {
+                                                                       "name":  "container-service",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "memory":  "256Mi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   },
+                                                                   {
+                                                                       "name":  "istio-validation",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   },
+                                                                   {
+                                                                       "name":  "istio-proxy",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   }
+                                                               ]
+                                            }
+                                        ],
+                               "smoke":  [
+                                             {
+                                                 "id":  "smoke-run0-1kb-reused-10",
+                                                 "phase":  "smoke",
+                                                 "run":  0,
+                                                 "payload":  "1kb",
+                                                 "connection":  "reused",
+                                                 "rate":  10,
+                                                 "seconds":  10,
+                                                 "start":  1796346882,
+                                                 "end":  1796346892,
+                                                 "sustained":  true,
+                                                 "loadGeneratorCpu":  0,
+                                                 "succeeded":  101,
+                                                 "achievedRate":  10.1,
+                                                 "errorRate":  0,
+                                                 "dropped":  0,
+                                                 "p50":  2.96,
+                                                 "p95":  10.82,
+                                                 "p99":  16.31,
+                                                 "handshakeP50":  null,
+                                                 "handshakeP95":  null,
+                                                 "handshakeP99":  null
+                                             },
+                                             {
+                                                 "id":  "smoke-run0-1kb-new-10",
+                                                 "phase":  "smoke",
+                                                 "run":  0,
+                                                 "payload":  "1kb",
+                                                 "connection":  "new",
+                                                 "rate":  10,
+                                                 "seconds":  10,
+                                                 "start":  1796346902,
+                                                 "end":  1796346912,
+                                                 "sustained":  true,
+                                                 "loadGeneratorCpu":  2,
+                                                 "succeeded":  101,
+                                                 "achievedRate":  10.1,
+                                                 "errorRate":  0,
+                                                 "dropped":  0,
+                                                 "p50":  9.7,
+                                                 "p95":  15.57,
+                                                 "p99":  17.69,
+                                                 "handshakeP50":  4.66,
+                                                 "handshakeP95":  5.31,
+                                                 "handshakeP99":  5.75
+                                             },
+                                             {
+                                                 "id":  "smoke-run0-100kb-reused-10",
+                                                 "phase":  "smoke",
+                                                 "run":  0,
+                                                 "payload":  "100kb",
+                                                 "connection":  "reused",
+                                                 "rate":  10,
+                                                 "seconds":  10,
+                                                 "start":  1796346922,
+                                                 "end":  1796346932,
+                                                 "sustained":  true,
+                                                 "loadGeneratorCpu":  1,
+                                                 "succeeded":  101,
+                                                 "achievedRate":  10.1,
+                                                 "errorRate":  0,
+                                                 "dropped":  0,
+                                                 "p50":  5.59,
+                                                 "p95":  13.46,
+                                                 "p99":  16.93,
+                                                 "handshakeP50":  null,
+                                                 "handshakeP95":  null,
+                                                 "handshakeP99":  null
+                                             },
+                                             {
+                                                 "id":  "smoke-run0-100kb-new-10",
+                                                 "phase":  "smoke",
+                                                 "run":  0,
+                                                 "payload":  "100kb",
+                                                 "connection":  "new",
+                                                 "rate":  10,
+                                                 "seconds":  10,
+                                                 "start":  1796346942,
+                                                 "end":  1796346952,
+                                                 "sustained":  true,
+                                                 "loadGeneratorCpu":  1,
+                                                 "succeeded":  100,
+                                                 "achievedRate":  10,
+                                                 "errorRate":  0,
+                                                 "dropped":  0,
+                                                 "p50":  12.32,
+                                                 "p95":  18.28,
+                                                 "p99":  25.4,
+                                                 "handshakeP50":  4.57,
+                                                 "handshakeP95":  5.09,
+                                                 "handshakeP99":  5.24
+                                             }
+                                         ],
+                               "steady":  [
+
+                                          ],
+                               "saturation":  [
+
+                                              ]
+                           },
+                     "2":  {
+                               "name":  "edge -\u003e Application Gateway -\u003e Istio ingress gateway -\u003e pod",
+                               "status":  "done",
+                               "originCapacity":  {
+                                                      "applicationGatewaySku":  "Standard_v2",
+                                                      "autoscaleMinInstances":  2,
+                                                      "autoscaleMaxInstances":  10
+                                                  },
+                               "deployments":  [
+                                                   {
+                                                       "namespace":  "container-service",
+                                                       "name":  "container-service",
+                                                       "replicas":  1
+                                                   },
+                                                   {
+                                                       "namespace":  "aks-istio-ingress",
+                                                       "name":  "aks-istio-ingressgateway-internal-asm-1-30",
+                                                       "replicas":  2
+                                                   }
+                                               ],
+                               "pods":  [
+                                            {
+                                                "namespace":  "container-service",
+                                                "name":  "container-service-6d59bf578-nspsq",
+                                                "node":  "aks-system-22709556-vmss000001",
+                                                "containers":  [
+                                                                   {
+                                                                       "name":  "container-service",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "memory":  "256Mi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   },
+                                                                   {
+                                                                       "name":  "istio-validation",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   },
+                                                                   {
+                                                                       "name":  "istio-proxy",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   }
+                                                               ]
+                                            },
+                                            {
+                                                "namespace":  "aks-istio-ingress",
+                                                "name":  "aks-istio-ingressgateway-internal-asm-1-30-574db6897c-c9x2v",
+                                                "node":  "aks-system-22709556-vmss000001",
+                                                "containers":  [
+                                                                   {
+                                                                       "name":  "istio-proxy",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   }
+                                                               ]
+                                            },
+                                            {
+                                                "namespace":  "aks-istio-ingress",
+                                                "name":  "aks-istio-ingressgateway-internal-asm-1-30-574db6897c-s46wb",
+                                                "node":  "aks-system-22709556-vmss000001",
+                                                "containers":  [
+                                                                   {
+                                                                       "name":  "istio-proxy",
+                                                                       "resources":  {
+                                                                                         "limits":  {
+                                                                                                        "cpu":  "2",
+                                                                                                        "memory":  "1Gi"
+                                                                                                    },
+                                                                                         "requests":  {
+                                                                                                          "cpu":  "100m",
+                                                                                                          "memory":  "128Mi"
+                                                                                                      }
+                                                                                     }
+                                                                   }
+                                                               ]
+                                            }
+                                        ],
+                               "smoke":  [
+                                             {
+                                                 "id":  "smoke-run0-1kb-reused-10",
+                                                 "phase":  "smoke",
+                                                 "run":  0,
+                                                 "payload":  "1kb",
+                                                 "connection":  "reused",
+                                                 "rate":  10,
+                                                 "seconds":  10,
+                                                 "start":  1796346995,
+                                                 "end":  1796347005,
+                                                 "sustained":  true,
+                                                 "loadGeneratorCpu":  0,
+                                                 "succeeded":  100,
+                                                 "achievedRate":  10,
+                                                 "errorRate":  0,
+                                                 "dropped":  0,
+                                                 "p50":  3.05,
+                                                 "p95":  12.46,
+                                                 "p99":  15.82,
+                                                 "handshakeP50":  null,
+                                                 "handshakeP95":  null,
+                                                 "handshakeP99":  null
+                                             },
+                                             {
+                                                 "id":  "smoke-run0-1kb-new-10",
+                                                 "phase":  "smoke",
+                                                 "run":  0,
+                                                 "payload":  "1kb",
+                                                 "connection":  "new",
+                                                 "rate":  10,
+                                                 "seconds":  10,
+                                                 "start":  1796347015,
+                                                 "end":  1796347025,
+                                                 "sustained":  true,
+                                                 "loadGeneratorCpu":  1,
+                                                 "succeeded":  101,
+                                                 "achievedRate":  10.1,
+                                                 "errorRate":  0,
+                                                 "dropped":  0,
+                                                 "p50":  9.26,
+                                                 "p95":  17.19,
+                                                 "p99":  20.42,
+                                                 "handshakeP50":  3.98,
+                                                 "handshakeP95":  5.92,
+                                                 "handshakeP99":  10.52
+                                             },
+                                             {
+                                                 "id":  "smoke-run0-100kb-reused-10",
+                                                 "phase":  "smoke",
+                                                 "run":  0,
+                                                 "payload":  "100kb",
+                                                 "connection":  "reused",
+                                                 "rate":  10,
+                                                 "seconds":  10,
+                                                 "start":  1796347035,
+                                                 "end":  1796347045,
+                                                 "sustained":  true,
+                                                 "loadGeneratorCpu":  2,
+                                                 "succeeded":  101,
+                                                 "achievedRate":  10.1,
+                                                 "errorRate":  0,
+                                                 "dropped":  0,
+                                                 "p50":  5.37,
+                                                 "p95":  16.88,
+                                                 "p99":  19.58,
+                                                 "handshakeP50":  null,
+                                                 "handshakeP95":  null,
+                                                 "handshakeP99":  null
+                                             },
+                                             {
+                                                 "id":  "smoke-run0-100kb-new-10",
+                                                 "phase":  "smoke",
+                                                 "run":  0,
+                                                 "payload":  "100kb",
+                                                 "connection":  "new",
+                                                 "rate":  10,
+                                                 "seconds":  10,
+                                                 "start":  1796347055,
+                                                 "end":  1796347065,
+                                                 "sustained":  true,
+                                                 "loadGeneratorCpu":  1,
+                                                 "succeeded":  101,
+                                                 "achievedRate":  10.1,
+                                                 "errorRate":  0,
+                                                 "dropped":  0,
+                                                 "p50":  11.43,
+                                                 "p95":  17.28,
+                                                 "p99":  18.96,
+                                                 "handshakeP50":  4.04,
+                                                 "handshakeP95":  6.77,
+                                                 "handshakeP99":  10.18
+                                             }
+                                         ],
+                               "steady":  [
+
+                                          ],
+                               "saturation":  [
+
+                                              ]
+                           }
+                 }
+}

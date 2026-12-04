@@ -1,0 +1,11 @@
+Admitted: f8eehbadaufda6c8.fz26.alb.azure.com (4.252.131.120) answers as container-service.aks-ingress-poc.internal
+control-run0-1kb-new-2: control run 0, 1kb, new connections, 2/s for 5s
+time="2026-12-04T01:14:32Z" level=error msg="thresholds on metrics 'errors' have been crossed"
+smoke-run0-1kb-reused-10: smoke run 0, 1kb, reused connections, 10/s for 10s
+succeeded 101, error rate 0, latency p50 2.955231 ms, p99 16.310675 ms, dropped 0
+smoke-run0-1kb-new-10: smoke run 0, 1kb, new connections, 10/s for 10s
+succeeded 101, error rate 0, latency p50 9.70232 ms, p99 17.686202 ms, dropped 0
+smoke-run0-100kb-reused-10: smoke run 0, 100kb, reused connections, 10/s for 10s
+succeeded 101, error rate 0, latency p50 5.591628 ms, p99 16.933719 ms, dropped 0
+smoke-run0-100kb-new-10: smoke run 0, 100kb, new connections, 10/s for 10s
+succeeded 100, error rate 0, latency p50 12.3215375 ms, p99 25.39552829000024 ms, dropped 0
