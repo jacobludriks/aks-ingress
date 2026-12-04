@@ -209,34 +209,39 @@ Test-Criterion "Pattern 2: the pod sees the ingress gateway's mesh identity in X
     $header
 }
 
-# Application Gateway completes the handshake and answers a missing or untrusted certificate with
-# HTTP 400. The page container-service renders names its pod, so its absence shows that the request
-# did not get through; the success above shows the route was working.
-$rejections = @(
-    @{ Mode = 'none'; Name = 'Pattern 2: no client certificate is rejected by Application Gateway' }
-    @{ Mode = 'rogue'; Name = 'Pattern 2: a client certificate from a rogue CA is rejected by Application Gateway' }
-)
-foreach ($case in $rejections) {
-    Test-Criterion $case.Name {
-        if (-not $script:Pattern2Succeeded) { throw 'Not judged, because the valid certificate did not get through.' }
-        $result = Invoke-TestMode $outputs.externalServiceUrl $case.Mode @{} 2
-        if ($result.Outcome -ne 'http' -or $result.AgcStatus -ne '400') { throw "Expected HTTP 400. $(Format-Result $result)" }
-        if (Get-ElementText $result.Received 'pod-name') { throw "The request reached container-service.`n$($result.Received)" }
-        $said = ($result.Received -replace '<[^>]*>', ' ' -replace '\s+', ' ').Trim()
-        "HTTP 400, not from container-service: $said"
+# Who Application Gateway turns away from a pattern it fronts. Used for pattern 3 too.
+function Test-ApplicationGatewayRefusals([int]$Pattern, [string]$Hostname, [bool]$Succeeded) {
+    # Application Gateway completes the handshake and answers a missing or untrusted certificate with
+    # HTTP 400. The page container-service renders names its pod, so its absence shows that the request
+    # did not get through; the success above shows the route was working.
+    $rejections = @(
+        @{ Mode = 'none'; Title = "Pattern $($Pattern): no client certificate is rejected by Application Gateway" }
+        @{ Mode = 'rogue'; Title = "Pattern $($Pattern): a client certificate from a rogue CA is rejected by Application Gateway" }
+    )
+    foreach ($case in $rejections) {
+        Test-Criterion $case.Title {
+            if (-not $Succeeded) { throw 'Not judged, because the valid certificate did not get through.' }
+            $result = Invoke-TestMode $outputs.externalServiceUrl $case.Mode @{} $Pattern
+            if ($result.Outcome -ne 'http' -or $result.AgcStatus -ne '400') { throw "Expected HTTP 400. $(Format-Result $result)" }
+            if (Get-ElementText $result.Received 'pod-name') { throw "The request reached container-service.`n$($result.Received)" }
+            $said = ($result.Received -replace '<[^>]*>', ' ' -replace '\s+', ' ').Trim()
+            "HTTP 400, not from container-service: $said"
+        }
+    }
+
+    # As for pattern 1: the same code and certificate, from a source address the NSG does not list.
+    Test-Criterion "Pattern $($Pattern): a request from this machine straight to Application Gateway with a valid client certificate is blocked" {
+        if (-not $Succeeded) { throw 'Not judged, because the request through external-service did not succeed.' }
+        $address = $outputs.appGatewayPublicIp
+        $connect = Test-TcpConnect $address 443 20
+        if ($connect -ne 'timed-out') { throw "TCP connect to $address port 443 gave '$connect', expected no answer." }
+        $result = Invoke-WithLocalExternalService $outputs.agcFrontendFqdn { param($externalService) Invoke-TestMode $externalService 'valid' @{} $Pattern } @{
+            "Pattern$($Pattern)__Address"  = "https://$address"
+            "Pattern$($Pattern)__Hostname" = $Hostname
+        }
+        if ($result.Outcome -ne 'unreachable') { throw (Format-Result $result) }
+        "TCP connect to $address port 443 unanswered after 20 s; $(Format-Result $result)"
     }
 }
 
-# As for pattern 1: the same code and certificate, from a source address the NSG does not list.
-Test-Criterion 'Pattern 2: a request from this machine straight to Application Gateway with a valid client certificate is blocked' {
-    if (-not $script:Pattern2Succeeded) { throw 'Not judged, because the request through external-service did not succeed.' }
-    $address = $outputs.appGatewayPublicIp
-    $connect = Test-TcpConnect $address 443 20
-    if ($connect -ne 'timed-out') { throw "TCP connect to $address port 443 gave '$connect', expected no answer." }
-    $result = Invoke-WithLocalExternalService $outputs.agcFrontendFqdn { param($externalService) Invoke-TestMode $externalService 'valid' @{} 2 } @{
-        'Pattern2__Address'  = "https://$address"
-        'Pattern2__Hostname' = $script:PocPattern2Hostname
-    }
-    if ($result.Outcome -ne 'unreachable') { throw (Format-Result $result) }
-    "TCP connect to $address port 443 unanswered after 20 s; $(Format-Result $result)"
-}
+Test-ApplicationGatewayRefusals 2 $script:PocPattern2Hostname $script:Pattern2Succeeded

@@ -29,6 +29,15 @@ pattern2:
   # Application Gateway's subnet, the only source this entry admits.
   callerCidr: "" # required
 
+# Ingress pattern 3: Application Gateway, then API Management, in front of that ingress gateway.
+pattern3:
+  # The name the ingress gateway's entry answers to: API Management sends it as SNI and Host.
+  ingressHostname: "" # required
+  # API Management's VNet integration subnet, the only source this entry admits.
+  callerCidr: "" # required
+  # The DNS name the client certificate presented to this entry must carry.
+  callerName: "" # required
+
 replicaCount: 1
 port: 8080
 

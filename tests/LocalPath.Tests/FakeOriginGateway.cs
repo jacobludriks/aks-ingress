@@ -18,8 +18,9 @@ namespace LocalPath.Tests;
 /// HTTP 400, as Application Gateway is documented to do in strict mode. Pattern 1's can be told to
 /// answer 400 too, so that a test can read which certificate was offered. Unlike the real gateways it
 /// does not list the issuers it accepts (SChannel will not without machine settings). Pattern 2's chain,
-/// added headers and 400 answers follow what was observed in Azure on 2026-12-04; pattern 3's have not
-/// been observed. It proves nothing about real AGC, Application Gateway, API Management or Istio.
+/// added headers and 400 answers follow what was observed in Azure on 2026-12-04. Pattern 3's have not
+/// been observed: what Application Gateway does is taken from pattern 2, what API Management appends and
+/// passes on is expected. It proves nothing about real AGC, Application Gateway, API Management or Istio.
 /// </summary>
 public sealed class FakeOriginGateway : IAsyncDisposable
 {
@@ -30,8 +31,8 @@ public sealed class FakeOriginGateway : IAsyncDisposable
 
     public const string ApiManagementAddress = "10.0.7.4";
 
-    /// <summary>The name Application Gateway calls the ingress gateway by.</summary>
-    private const string IngressHostname = "ingress-2.aks-ingress-poc.internal";
+    /// <summary>The name of the ingress gateway's entry for pattern 2 or 3, as deployed.</summary>
+    private static string IngressHostnameOf(int pattern) => $"ingress-{pattern}.aks-ingress-poc.internal";
 
     /// <summary>Real AGC and Application Gateway add the TLS fingerprint of their caller.</summary>
     private const string Fingerprint = "fake-ja4-fingerprint";
@@ -139,19 +140,17 @@ public sealed class FakeOriginGateway : IAsyncDisposable
         {
             headers.Remove("X-Ingress-Pattern");
         }
-        if (pattern is 1 or 2)
+        // Added by AGC and by Application Gateway.
+        headers["X-Azure-JA4-Fingerprint"] = Fingerprint;
+        if (pattern != 1)
         {
-            headers["X-Azure-JA4-Fingerprint"] = Fingerprint;
-        }
-        if (pattern == 2)
-        {
-            // Application Gateway keeps the caller's host name aside and calls the ingress gateway by
-            // that gateway's own.
+            // Application Gateway keeps the caller's host name aside. The ingress gateway is called by the
+            // pattern's own name there: by Application Gateway in pattern 2, by API Management in pattern 3.
             headers["X-Original-Host"] = headers.Host;
             headers["X-Original-URL"] = context.Request.Path.ToUriComponent() + context.Request.QueryString;
             headers["X-Forwarded-Port"] = "443";
             headers["X-AppGW-Trace-Id"] = "fake-appgw-trace-id";
-            headers.Host = IngressHostname;
+            headers.Host = IngressHostnameOf(pattern);
         }
 
         using var request = new HttpRequestMessage(

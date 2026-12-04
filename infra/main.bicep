@@ -32,6 +32,26 @@ param pattern2CertificatePfx string
 @secure()
 param pattern2CertificatePassword string
 
+@description('The made-up name the certificate of Application Gateway\'s listener for pattern 3 carries.')
+param pattern3Hostname string
+
+@description('The made-up name API Management calls the Istio ingress gateway by for pattern 3.')
+param pattern3IngressHostname string
+
+@description('Pattern 3\'s listener certificate with its key and chain, as a base64 PFX.')
+@secure()
+param pattern3CertificatePfx string
+
+@secure()
+param pattern3CertificatePassword string
+
+@description('Public network access of API Management. Enabled only until it has been disabled once: scripts/deploy.ps1 passes what the existing service has.')
+@allowed([
+  'Enabled'
+  'Disabled'
+])
+param apimPublicNetworkAccess string = 'Enabled'
+
 @description('Public IPv4 address that alone may browse to external-service. Empty leaves it open.')
 param operatorIpAddress string = ''
 
@@ -56,6 +76,8 @@ var registryName = 'acr${uniqueString(resourceGroup().id)}'
 // App and vault names are global too.
 var externalServiceName = 'app-${namePrefix}-${uniqueString(resourceGroup().id)}'
 var keyVaultName = 'kv-${uniqueString(resourceGroup().id)}'
+// scripts/teardown.ps1 and deploy.ps1 look for a soft-deleted service by this prefix.
+var apimName = 'apim-${namePrefix}-${uniqueString(resourceGroup().id)}'
 
 // external-service comes first: the NSG allowlist is read from it on every deployment.
 module externalService 'modules/external-service.bicep' = {
@@ -102,6 +124,14 @@ module keyVault 'modules/key-vault.bicep' = {
   }
 }
 
+module apimNsg 'modules/apim-nsg.bicep' = {
+  name: 'apim-nsg'
+  params: {
+    location: location
+    namePrefix: namePrefix
+  }
+}
+
 module network 'modules/network.bicep' = {
   name: 'network'
   params: {
@@ -109,6 +139,23 @@ module network 'modules/network.bicep' = {
     namePrefix: namePrefix
     agcSubnetNsgId: agcNsg.outputs.nsgId
     appGatewaySubnetNsgId: appGatewayNsg.outputs.nsgId
+    apimSubnetNsgId: apimNsg.outputs.nsgId
+  }
+}
+
+module apiManagement 'modules/api-management.bicep' = {
+  name: 'api-management'
+  params: {
+    location: location
+    namePrefix: namePrefix
+    serviceName: apimName
+    tags: tags
+    vnetName: network.outputs.vnetName
+    integrationSubnetName: network.outputs.apimIntegrationSubnetName
+    endpointSubnetName: network.outputs.apimEndpointSubnetName
+    ingressHostname: pattern3IngressHostname
+    ingressPrivateIpAddress: network.outputs.ingressPrivateIpAddress
+    publicNetworkAccess: apimPublicNetworkAccess
   }
 }
 
@@ -160,6 +207,12 @@ module appGateway 'modules/app-gateway.bicep' = {
     ingressPrivateIpAddress: network.outputs.ingressPrivateIpAddress
     pattern2CertificatePfx: pattern2CertificatePfx
     pattern2CertificatePassword: pattern2CertificatePassword
+    pattern3Hostname: pattern3Hostname
+    // Taken from the module's output, so that the gateway is created only once the private endpoint's
+    // DNS record exists and it never resolves the public address.
+    apiManagementHost: apiManagement.outputs.gatewayHost
+    pattern3CertificatePfx: pattern3CertificatePfx
+    pattern3CertificatePassword: pattern3CertificatePassword
     caCertificatePem: caCertificatePem
   }
 }
@@ -172,6 +225,9 @@ module externalServiceSettings 'modules/external-service-settings.bicep' = {
     agcHostname: agcHostname
     pattern2Address: 'https://${appGateway.outputs.publicIpAddress}'
     pattern2Hostname: pattern2Hostname
+    // The same Application Gateway, told apart by the host name.
+    pattern3Address: 'https://${appGateway.outputs.publicIpAddress}'
+    pattern3Hostname: pattern3Hostname
     clientCertificateUri: keyVault.outputs.clientCertificateUri
     rogueClientCertificateUri: keyVault.outputs.rogueClientCertificateUri
     caCertificateUri: keyVault.outputs.caCertificateUri
@@ -194,6 +250,11 @@ output appGatewaySubnetName string = network.outputs.appGatewaySubnetName
 output appGatewaySubnetPrefix string = network.outputs.appGatewaySubnetPrefix
 output ingressSubnetName string = network.outputs.ingressSubnetName
 output ingressPrivateIp string = network.outputs.ingressPrivateIpAddress
+output apimName string = apiManagement.outputs.name
+output apimGatewayHost string = apiManagement.outputs.gatewayHost
+output apimIntegrationSubnetName string = network.outputs.apimIntegrationSubnetName
+output apimIntegrationSubnetPrefix string = network.outputs.apimIntegrationSubnetPrefix
+output apimEndpointSubnetPrefix string = network.outputs.apimEndpointSubnetPrefix
 output externalServiceName string = externalService.outputs.name
 output externalServiceUrl string = externalService.outputs.url
 output keyVaultName string = keyVault.outputs.name

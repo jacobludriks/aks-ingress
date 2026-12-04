@@ -1,8 +1,9 @@
 # Publishes container-service through the AKS Istio add-on's internal ingress gateway, behind
-# Application Gateway (ingress pattern 2). The gateway terminates TLS and connects to the pod's sidecar
-# over mesh mTLS. Application Gateway cannot present a client certificate to a backend, so this entry
-# asks for none and the AuthorizationPolicy admits it by source address. Pattern 1 does not come this way.
-# The TLS Secret referenced here is created by scripts/deploy.ps1, not by this chart.
+# Application Gateway (ingress pattern 2) and behind API Management (ingress pattern 3). The gateway
+# terminates TLS and connects to the pod's sidecar over mesh mTLS. Application Gateway cannot present a
+# client certificate to a backend, so pattern 2's entry asks for none; pattern 3's requires API
+# Management's. The AuthorizationPolicy admits each entry's caller by source address. Pattern 1 does not
+# come this way. The TLS Secrets referenced here are created by scripts/deploy.ps1, not by this chart.
 apiVersion: networking.istio.io/v1
 kind: Gateway
 metadata:
@@ -23,6 +24,20 @@ spec:
         mode: SIMPLE
         credentialName: ingress-pattern-2-tls
         minProtocolVersion: TLSV1_2
+    - port:
+        number: 443
+        name: https-pattern-3
+        protocol: HTTPS
+      hosts:
+        - {{ required "pattern3.ingressHostname is required" .Values.pattern3.ingressHostname | quote }}
+      tls:
+        # The client certificate must be signed by the CA in the Secret and carry this name: other
+        # certificates of the same CA, such as external-service's, are refused.
+        mode: MUTUAL
+        credentialName: ingress-pattern-3-tls
+        subjectAltNames:
+          - {{ required "pattern3.callerName is required" .Values.pattern3.callerName | quote }}
+        minProtocolVersion: TLSV1_2
 ---
 apiVersion: networking.istio.io/v1
 kind: VirtualService
@@ -40,6 +55,27 @@ spec:
         request:
           set:
             X-Ingress-Pattern: "2"
+      route:
+        - destination:
+            host: container-service.{{ .Values.namespace }}.svc.cluster.local
+            port:
+              number: {{ .Values.port }}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: pattern-3
+  namespace: {{ .Values.namespace }}
+spec:
+  hosts:
+    - {{ .Values.pattern3.ingressHostname | quote }}
+  gateways:
+    - ingress
+  http:
+    - headers:
+        request:
+          set:
+            X-Ingress-Pattern: "3"
       route:
         - destination:
             host: container-service.{{ .Values.namespace }}.svc.cluster.local
@@ -68,3 +104,11 @@ spec:
         - key: connection.sni
           values:
             - {{ .Values.pattern2.ingressHostname | quote }}
+    - from:
+        - source:
+            ipBlocks:
+              - {{ required "pattern3.callerCidr is required" .Values.pattern3.callerCidr | quote }}
+      when:
+        - key: connection.sni
+          values:
+            - {{ .Values.pattern3.ingressHostname | quote }}

@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
 Removes everything deploy.ps1 created: the PoC resource group, the AKS node resource group, the
-role assignments scoped inside them, the soft-deleted Key Vault left behind and the generated
-certificates. A load generator that load-test.ps1 left in the resource group goes with it. Safe to run again after a partial failure. A node resource group that outlived its
-cluster is deleted only if it is demonstrably this PoC's; otherwise it and its role assignments are
-left alone and reported.
+role assignments scoped inside them, the soft-deleted Key Vault and the soft-deleted API Management
+service left behind, which are purged, and the generated certificates. A load generator that
+load-test.ps1 left in the resource group goes with it. Safe to run again after a partial failure. A
+node resource group that outlived its cluster is deleted only if it is demonstrably this PoC's;
+otherwise it and its role assignments are left alone and reported.
 
 .PARAMETER ConfirmSubscriptionId
 Skips the prompt. Must be exactly the id of the subscription az is currently set to.
@@ -16,6 +17,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'api-management.ps1')
 
 # Vaults deleted from the PoC resource group but not yet purged. Their names stay taken until then.
 function Get-PocDeletedKeyVaults {
@@ -52,7 +54,7 @@ function Get-PocRoleAssignments {
 
 Write-Step 'Target'
 Select-PocSubscription -RequireConfirmation -ConfirmSubscriptionId $ConfirmSubscriptionId `
-    -Action "This DELETES resource group '$ResourceGroup', the AKS node resource group '$nodeResourceGroup' and the role assignments inside them, and PURGES the Key Vault deleted with the group."
+    -Action "This DELETES resource group '$ResourceGroup', the AKS node resource group '$nodeResourceGroup' and the role assignments inside them, and PURGES the Key Vault and the API Management service deleted with the group."
 
 $groupExists = Test-ResourceGroup $ResourceGroup
 if ($groupExists) { Assert-PocResourceGroup $ResourceGroup }
@@ -75,7 +77,15 @@ foreach ($assignment in $assignments) {
 }
 
 if ($groupExists) {
-    # The cluster goes first, while its identity still has the role it needs on the subnet.
+    # API Management goes first: it is billed the most by the hour, and deleting the cluster can take
+    # long. If it cannot be deleted here, deleting the resource group takes it along.
+    foreach ($apim in @(Get-PocApiManagements $ResourceGroup)) {
+        Write-Step "Deleting API Management $($apim.name)"
+        try { Invoke-Az @('apim', 'delete', '-g', $ResourceGroup, '-n', $apim.name, '--yes') | Out-Null }
+        catch { Write-Warning "$($_.Exception.Message). Going on; it is to go with the resource group." }
+    }
+
+    # The cluster goes before the rest, while its identity still has the role it needs on the subnet.
     foreach ($cluster in @(Invoke-AzJson @('aks', 'list', '-g', $ResourceGroup) | ForEach-Object { $_ })) {
         Write-Step "Deleting cluster $($cluster.name)"
         Remove-PocCluster $ResourceGroup $cluster.name
@@ -123,7 +133,19 @@ foreach ($vault in @(Get-PocDeletedKeyVaults)) {
     Invoke-Az @('keyvault', 'purge', '-n', $vault.name, '--location', $vault.properties.location) | Out-Null
 }
 
+# Likewise whether or not the group was still there. Until it is purged, a deleted service holds its
+# name for 48 hours and a new deployment cannot be made.
+foreach ($apim in @(Get-PocDeletedApiManagements $ResourceGroup)) {
+    Write-Step "Purging deleted API Management $($apim.Name)"
+    Invoke-Az @('apim', 'deletedservice', 'purge', '--service-name', $apim.Name, '--location', $apim.Location) | Out-Null
+}
+
 Write-Step 'Checking nothing is left'
+# A purge can be listed for some minutes after it was accepted.
+for ($attempt = 1; $attempt -lt 20 -and @(Get-PocDeletedApiManagements $ResourceGroup).Count -gt 0; $attempt++) {
+    Write-Host 'The purged API Management service is still listed as deleted. Waiting.'
+    Start-Sleep -Seconds 30
+}
 $leftovers = @()
 if (Test-ResourceGroup $ResourceGroup) { $leftovers += "resource group $ResourceGroup" }
 if (Test-ResourceGroup $nodeResourceGroup) {
@@ -134,8 +156,9 @@ if (Test-ResourceGroup $nodeResourceGroup) {
 }
 foreach ($assignment in @(Get-PocRoleAssignments)) { $leftovers += "role assignment $($assignment.id)" }
 foreach ($vault in @(Get-PocDeletedKeyVaults)) { $leftovers += "soft-deleted Key Vault $($vault.name)" }
+foreach ($apim in @(Get-PocDeletedApiManagements $ResourceGroup)) { $leftovers += "soft-deleted API Management $($apim.Name)" }
 if ($leftovers.Count -gt 0) { throw "Teardown is incomplete:`n$($leftovers -join "`n")" }
-Write-Host "Removed: $ResourceGroup, $nodeResourceGroup, the role assignments inside them and any soft-deleted Key Vault."
+Write-Host "Removed: $ResourceGroup, $nodeResourceGroup, the role assignments inside them and any soft-deleted Key Vault or API Management service."
 
 # A load generator went with the resource group; what reached it stays behind here.
 if (Test-Path -LiteralPath $script:LoadGeneratorDirectory) {

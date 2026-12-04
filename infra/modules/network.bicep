@@ -3,6 +3,7 @@ param location string
 param namePrefix string
 param agcSubnetNsgId string
 param appGatewaySubnetNsgId string
+param apimSubnetNsgId string
 
 var nodeSubnetName = 'aks-nodes'
 var agcSubnetName = 'agc'
@@ -12,6 +13,10 @@ var ingressSubnetName = 'istio-ingress'
 // The address the Istio ingress gateway's internal load balancer is pinned to, so that Application
 // Gateway can name it before the cluster has created the load balancer.
 var ingressPrivateIpAddress = '10.0.6.4'
+var apimIntegrationSubnetName = 'apim-integration'
+var apimIntegrationSubnetPrefix = '10.0.7.0/24'
+var apimEndpointSubnetName = 'apim-endpoint'
+var apimEndpointSubnetPrefix = '10.0.8.0/27'
 
 resource natPublicIp 'Microsoft.Network/publicIPAddresses@2024-07-01' = {
   name: 'pip-${namePrefix}-nat'
@@ -95,6 +100,32 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-07-01' = {
           addressPrefix: '10.0.6.0/27'
         }
       }
+      // For API Management's outbound VNet integration alone. The ingress gateway admits pattern 3 from
+      // this range.
+      {
+        name: apimIntegrationSubnetName
+        properties: {
+          addressPrefix: apimIntegrationSubnetPrefix
+          networkSecurityGroup: {
+            id: apimSubnetNsgId
+          }
+          delegations: [
+            {
+              name: 'apim'
+              properties: {
+                serviceName: 'Microsoft.Web/serverFarms'
+              }
+            }
+          ]
+        }
+      }
+      // For API Management's inbound private endpoint.
+      {
+        name: apimEndpointSubnetName
+        properties: {
+          addressPrefix: apimEndpointSubnetPrefix
+        }
+      }
     ]
   }
 }
@@ -106,3 +137,7 @@ output appGatewaySubnetName string = appGatewaySubnetName
 output appGatewaySubnetPrefix string = appGatewaySubnetPrefix
 output ingressSubnetName string = ingressSubnetName
 output ingressPrivateIpAddress string = ingressPrivateIpAddress
+output apimIntegrationSubnetName string = apimIntegrationSubnetName
+output apimIntegrationSubnetPrefix string = apimIntegrationSubnetPrefix
+output apimEndpointSubnetName string = apimEndpointSubnetName
+output apimEndpointSubnetPrefix string = apimEndpointSubnetPrefix
