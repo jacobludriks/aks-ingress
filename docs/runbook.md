@@ -280,7 +280,8 @@ subnet, the full chain (it prints every header the pod received), the ingress ga
 both rejections and the blocked direct request.
 
 `verify-pattern-3.ps1` checks pattern 3: API Management's SKU, private endpoint, disabled public
-network access and VNet integration; that it only routes; that it refuses this machine over the
+network access and VNet integration; that it only routes, and holds no API besides the route and the
+control; that it refuses this machine over the
 internet; the private call with its control; backend health; that the ingress gateway refuses any
 certificate but API Management's, and that one from outside its subnet; the full chain; the mesh
 identity; both rejections and the blocked direct request.
@@ -550,7 +551,8 @@ This is a proof of concept, not a production design.
   admitted (only Application Gateways can be).
 - API Management's private endpoint admits any caller in the VNet, and Application Gateway presents
   it no client certificate. During a first deployment the service is open to the internet until
-  `deploy.ps1` closes it, with no API on it. The control API stays deployed.
+  `deploy.ps1` closes it, with no API on it. The control API (`/control-untrusted-ca/`) stays
+  deployed, and every call to it must fail.
 - The origin gateways accept any client certificate the private CA signed, and check no revocation.
 - Any mesh identity may call the pod: strict mTLS, but no authorisation policy on it.
 - The Istio add-on revision `asm-1-30` is near its end of life (see Before deploying).
