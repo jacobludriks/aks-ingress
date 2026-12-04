@@ -215,7 +215,7 @@ function Wait-ExternalService([string]$Url, [int]$TimeoutMinutes = 8, [string]$T
             if ($_.Exception -is [Net.WebException] -and $_.Exception.Response) {
                 $reader = New-Object IO.StreamReader $_.Exception.Response.GetResponseStream()
                 try { $body = $reader.ReadToEnd() } finally { $reader.Dispose() }
-                $report = [regex]::Match($body, '<p id="outcome".*?</p>(<p id="agc-failure">.*?</p>)?', 'Singleline')
+                $report = [regex]::Match($body, '<p id="outcome".*?</p>(<p id="origin-failure">.*?</p>)?', 'Singleline')
                 if ($report.Success) { $last += " $($report.Value)" }
             }
         }

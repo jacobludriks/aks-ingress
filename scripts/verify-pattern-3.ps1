@@ -167,7 +167,7 @@ Test-Criterion 'Pattern 3: a request through external-service succeeds and shows
     $operator = $OperatorIpAddress
     if (-not $operator) { $operator = ([string](Invoke-RestMethod 'https://api.ipify.org' -TimeoutSec 30)).Trim() }
     $result = Invoke-TestMode $outputs.externalServiceUrl 'valid' @{ 'X-Forwarded-For' = '192.0.2.1'; 'True-Client-IP' = '192.0.2.2'; 'X-Ingress-Pattern' = '2' } 3
-    if ($result.Outcome -ne 'http' -or $result.AgcStatus -ne '200') { throw (Format-Result $result) }
+    if ($result.Outcome -ne 'http' -or $result.OriginStatus -ne '200') { throw (Format-Result $result) }
     $pod = Get-ElementText $result.Received 'pod-name'
     if (-not $pod -or ($script:PodName -and $pod -ne $script:PodName)) { throw "The page names pod '$pod', expected '$($script:PodName)'." }
     $script:Pattern3Succeeded = $true

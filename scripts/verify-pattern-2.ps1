@@ -176,7 +176,7 @@ Test-Criterion 'Pattern 2: a request through external-service succeeds and shows
     $operator = $OperatorIpAddress
     if (-not $operator) { $operator = ([string](Invoke-RestMethod 'https://api.ipify.org' -TimeoutSec 30)).Trim() }
     $result = Invoke-TestMode $outputs.externalServiceUrl 'valid' @{ 'X-Forwarded-For' = '192.0.2.1'; 'True-Client-IP' = '192.0.2.2'; 'X-Ingress-Pattern' = '3' } 2
-    if ($result.Outcome -ne 'http' -or $result.AgcStatus -ne '200') { throw (Format-Result $result) }
+    if ($result.Outcome -ne 'http' -or $result.OriginStatus -ne '200') { throw (Format-Result $result) }
     $pod = Get-ElementText $result.Received 'pod-name'
     if (-not $pod -or ($script:PodName -and $pod -ne $script:PodName)) { throw "The page names pod '$pod', expected '$($script:PodName)'." }
     $script:Pattern2Succeeded = $true
@@ -222,7 +222,7 @@ function Test-ApplicationGatewayRefusals([int]$Pattern, [string]$Hostname, [bool
         Test-Criterion $case.Title {
             if (-not $Succeeded) { throw 'Not judged, because the valid certificate did not get through.' }
             $result = Invoke-TestMode $outputs.externalServiceUrl $case.Mode @{} $Pattern
-            if ($result.Outcome -ne 'http' -or $result.AgcStatus -ne '400') { throw "Expected HTTP 400. $(Format-Result $result)" }
+            if ($result.Outcome -ne 'http' -or $result.OriginStatus -ne '400') { throw "Expected HTTP 400. $(Format-Result $result)" }
             if (Get-ElementText $result.Received 'pod-name') { throw "The request reached container-service.`n$($result.Received)" }
             $said = ($result.Received -replace '<[^>]*>', ' ' -replace '\s+', ' ').Trim()
             "HTTP 400, not from container-service: $said"

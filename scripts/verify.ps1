@@ -96,7 +96,7 @@ function Get-ElementText([string]$Html, [string]$Id) {
 }
 
 # Browses external-service in one certificate test mode, through one ingress pattern, and reads what
-# it reports. AgcStatus and Failure are the target's, whichever pattern's it is.
+# it reports. OriginStatus and Failure are the origin gateway's, whichever pattern's it is.
 function Invoke-TestMode([string]$ExternalService, [string]$Mode, [hashtable]$Headers = @{}, [int]$Pattern = 1) {
     $query = "client-certificate=$Mode"
     if ($Pattern -ne 1) { $query = "ingress-pattern=$Pattern&$query" }
@@ -116,8 +116,8 @@ function Invoke-TestMode([string]$ExternalService, [string]$Mode, [hashtable]$He
     $received = [regex]::Match($html, 'id="received"[^>]*srcdoc="([^"]*)"')
     return @{
         Outcome   = $outcome.Groups[1].Value
-        AgcStatus = Get-ElementText $html 'agc-status'
-        Failure   = Get-ElementText $html 'agc-failure'
+        OriginStatus = Get-ElementText $html 'origin-status'
+        Failure   = Get-ElementText $html 'origin-failure'
         Received  = if ($received.Success) { [Net.WebUtility]::HtmlDecode($received.Groups[1].Value) } else { '' }
     }
 }
@@ -158,7 +158,7 @@ function Test-TcpConnect([Net.IPAddress]$Address, [int]$Port, [int]$TimeoutSecon
 
 function Format-Result($Result) {
     $text = "outcome $($Result.Outcome)"
-    if ($Result.AgcStatus) { $text += ", HTTP $($Result.AgcStatus)" }
+    if ($Result.OriginStatus) { $text += ", HTTP $($Result.OriginStatus)" }
     if ($Result.Failure) { $text += ". $($Result.Failure)" }
     return $text
 }
@@ -377,7 +377,7 @@ Test-Criterion 'A request through external-service succeeds and shows the full c
     # Documentation addresses that the browser tries to pass off as part of the route, and a claim to
     # have come through another ingress pattern, which would change the hop labels.
     $result = Invoke-TestMode $outputs.externalServiceUrl 'valid' @{ 'X-Forwarded-For' = '192.0.2.1'; 'True-Client-IP' = '192.0.2.2'; 'X-Ingress-Pattern' = '3' }
-    if ($result.Outcome -ne 'http' -or $result.AgcStatus -ne '200') { throw (Format-Result $result) }
+    if ($result.Outcome -ne 'http' -or $result.OriginStatus -ne '200') { throw (Format-Result $result) }
     $pod = Get-ElementText $result.Received 'pod-name'
     if (-not $pod -or ($script:PodName -and $pod -ne $script:PodName)) { throw "The page names pod '$pod', expected '$($script:PodName)'." }
     $script:ValidSucceeded = $true

@@ -17,7 +17,7 @@ public class CertificateModeTests
         Assert.Equal(HttpStatusCode.OK, page.Status);
         Assert.Equal("valid", page.Mode);
         Assert.Equal("http", page.Outcome);
-        Assert.Equal("200", page.ExternalText("agc-status"));
+        Assert.Equal("200", page.ExternalText("origin-status"));
         Assert.Equal(LocalPathHarness.PodName, page.ReceivedText("pod-name"));
     }
 
@@ -49,7 +49,7 @@ public class CertificateModeTests
 
         Assert.Equal(HttpStatusCode.BadRequest, page.Status);
         Assert.Equal("http", page.Outcome);
-        Assert.Equal("400", page.ExternalText("agc-status"));
+        Assert.Equal("400", page.ExternalText("origin-status"));
         // The rogue certificate really is offered, not silently left out.
         Assert.Equal($"Refused: {presented}", page.ReceivedHtml);
     }
