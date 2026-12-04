@@ -17,6 +17,18 @@ agc:
   resourceId: "" # required
   frontendName: "" # required
 
+# Namespace and name of the AKS Istio add-on's internal ingress gateway (its Service, and its "istio"
+# label). scripts/ read both from here.
+ingressNamespace: aks-istio-ingress
+ingressGateway: aks-istio-ingressgateway-internal
+
+# Ingress pattern 2: Application Gateway in front of that ingress gateway.
+pattern2:
+  # The name the ingress gateway's entry answers to: Application Gateway sends it as SNI and Host.
+  ingressHostname: "" # required
+  # Application Gateway's subnet, the only source this entry admits.
+  callerCidr: "" # required
+
 replicaCount: 1
 port: 8080
 

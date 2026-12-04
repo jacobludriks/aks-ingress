@@ -1,8 +1,10 @@
-// App settings of external-service: the AGC target, and the certificates as Key Vault references.
-// This resource replaces all app settings of the app.
+// App settings of external-service: the target of each ingress pattern, and the certificates, which
+// all targets share, as Key Vault references. This resource replaces all app settings of the app.
 param appName string
 param agcAddress string
 param agcHostname string
+param pattern2Address string
+param pattern2Hostname string
 param clientCertificateUri string
 param rogueClientCertificateUri string
 param caCertificateUri string
@@ -17,6 +19,8 @@ resource settings 'Microsoft.Web/sites/config@2024-11-01' = {
   properties: {
     Agc__Address: agcAddress
     Agc__Hostname: agcHostname
+    Pattern2__Address: pattern2Address
+    Pattern2__Hostname: pattern2Hostname
     Agc__ClientCertificatePem: '@Microsoft.KeyVault(SecretUri=${clientCertificateUri})'
     Agc__RogueClientCertificatePem: '@Microsoft.KeyVault(SecretUri=${rogueClientCertificateUri})'
     Agc__CaCertificatePem: '@Microsoft.KeyVault(SecretUri=${caCertificateUri})'

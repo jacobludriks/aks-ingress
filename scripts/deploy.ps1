@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
 Deploys the PoC: certificates, Azure resources (Bicep, including external-service's App Service, its
-Key Vault and the NSG that admits only its outbound addresses to AGC), the container-service image
-(az acr build), inside the private cluster with `az aks command invoke` the ALB Controller, its
-Service Mesh Extension, the container-service chart and the two TLS Secrets AGC uses, and the
-external-service code. Safe to run again.
+Key Vault, Application Gateway, and the NSGs that admit only external-service's outbound addresses to
+AGC and to Application Gateway), the container-service image (az acr build), inside the private
+cluster with `az aks command invoke` the ALB Controller, its Service Mesh Extension, the
+container-service chart, the TLS Secrets AGC and the Istio ingress gateway use and that gateway's
+private load balancer, and the external-service code. Safe to run again.
 
 .PARAMETER OperatorIpAddress
 Limits browsing to external-service to this public IPv4 address. Left out, anyone may browse to it;
@@ -23,6 +24,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'ingress-gateway.ps1')
 
 if ($OperatorIpAddress) {
     $parsed = $null
@@ -34,7 +36,7 @@ if ($OperatorIpAddress) {
 
 Write-Step 'Target'
 Select-PocSubscription -RequireConfirmation -ConfirmSubscriptionId $ConfirmSubscriptionId `
-    -Action "This creates billable resources in resource group '$ResourceGroup' ($Location), including a private AKS cluster with two Standard_D4s_v5 nodes, Application Gateway for Containers, an App Service B1 plan and a Key Vault."
+    -Action "This creates billable resources in resource group '$ResourceGroup' ($Location), including a private AKS cluster with two Standard_D4s_v5 nodes, Application Gateway for Containers, an Application Gateway Standard_v2 (autoscaling from 2, billed while it exists) with its public IP address, an internal load balancer for the Istio ingress gateway, an App Service B1 plan and a Key Vault."
 
 Write-Step 'Checks'
 $groupExists = Test-ResourceGroup $ResourceGroup
@@ -74,6 +76,8 @@ try {
             clientCertificatePem      = @{ value = Read-CertificateFile 'client.pem' }
             rogueClientCertificatePem = @{ value = Read-CertificateFile 'rogue-client.pem' }
             caCertificatePem          = @{ value = Read-CertificateFile 'ca.crt' }
+            pattern2CertificatePfx      = @{ value = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:CertificateDirectory 'pattern-2-origin.pfx'))) }
+            pattern2CertificatePassword = @{ value = Read-CertificateFile 'pattern-2-origin.pfx.password' }
         }
     }
     [IO.File]::WriteAllText($parametersFile, ($parameters | ConvertTo-Json -Depth 5))
@@ -81,6 +85,7 @@ try {
         '--template-file', (Join-Path $script:RepoRoot 'infra\main.bicep'),
         '--parameters', "@$parametersFile",
         '--parameters', "location=$Location", "istioRevision=$IstioRevision", "agcHostname=$($script:PocHostname)",
+        "pattern2Hostname=$($script:PocPattern2Hostname)", "pattern2IngressHostname=$($script:PocPattern2IngressHostname)",
         "albNamespace=$($script:AlbNamespace)", "operatorIpAddress=$OperatorIpAddress", '-o', 'none') | Out-Null
 }
 finally { Remove-Item -Force $parametersFile -ErrorAction SilentlyContinue }
@@ -150,6 +155,9 @@ hostname: $($script:PocHostname)
 agc:
   resourceId: $($outputs.agcId)
   frontendName: $($outputs.agcFrontendName)
+pattern2:
+  ingressHostname: $($script:PocPattern2IngressHostname)
+  callerCidr: $($outputs.appGatewaySubnetPrefix)
 "@
 try {
     # --wait stays below the five minutes az waits for a command.
@@ -161,15 +169,22 @@ kubectl create secret generic agc-client-ca -n __NAMESPACE__ --from-file=ca.crt=
   --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl create secret tls agc-listener-tls -n __NAMESPACE__ --cert=server.crt --key=server.key \
   --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+# The Istio ingress gateway reads the Secrets of its own namespace.
+kubectl create secret tls ingress-pattern-2-tls -n __INGRESS_NAMESPACE__ \
+  --cert=pattern-2-ingress.crt --key=pattern-2-ingress.key \
+  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl get pods -n __NAMESPACE__ -o wide
-'@ -creplace '__NAMESPACE__', (Get-ChartValue 'namespace')
+'@ -creplace '__NAMESPACE__', (Get-ChartValue 'namespace') -creplace '__INGRESS_NAMESPACE__', (Get-ChartValue 'ingressNamespace')
     $logs = Invoke-AksScript $ResourceGroup $outputs.aksName $install -Attach @{
         'chart'       = (Join-Path $script:RepoRoot 'charts\container-service')
         'values.yaml' = $values
-        # Only what AGC needs: no client key and nothing of the rogue CA goes to the cluster.
+        # Only what AGC and the ingress gateway need: no client key and nothing of the rogue CA goes
+        # to the cluster.
         'ca.crt'      = (Join-Path $script:CertificateDirectory 'ca.crt')
         'server.crt'  = (Join-Path $script:CertificateDirectory 'server.crt')
         'server.key'  = (Join-Path $script:CertificateDirectory 'server.key')
+        'pattern-2-ingress.crt' = (Join-Path $script:CertificateDirectory 'pattern-2-ingress.crt')
+        'pattern-2-ingress.key' = (Join-Path $script:CertificateDirectory 'pattern-2-ingress.key')
     }
     Write-Host $logs
 }
@@ -177,6 +192,12 @@ finally { Remove-Item -Force $values }
 
 Write-Step 'Waiting for AGC to take up the configuration'
 Wait-AgcConfiguration $ResourceGroup $outputs.aksName | Out-Null
+
+Write-Step "Istio internal ingress gateway at $($outputs.ingressPrivateIp)"
+Write-Host (Set-PocIngressGateway $ResourceGroup $outputs.aksName $outputs.ingressSubnetName $outputs.ingressPrivateIp $outputs.istioRevision)
+
+Write-Step 'Waiting for Application Gateway to find the ingress gateway healthy'
+Wait-AppGatewayBackend $ResourceGroup $outputs.appGatewayName 'pattern-2'
 
 Write-Step 'external-service: certificates from Key Vault'
 $app = Invoke-AzJson @('webapp', 'show', '-g', $ResourceGroup, '-n', $outputs.externalServiceName)
@@ -210,11 +231,16 @@ finally { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
 Write-Step 'Waiting for external-service to reach container-service through AGC'
 Wait-ExternalService $outputs.externalServiceUrl
 
+Write-Step 'Waiting for external-service to reach container-service through ingress pattern 2'
+Wait-ExternalService "$($outputs.externalServiceUrl)/?ingress-pattern=2" -Through 'ingress pattern 2'
+
 Write-Step 'Deployed'
 Write-Host "Resource group : $ResourceGroup"
 Write-Host "Cluster        : $($outputs.aksName)"
 Write-Host "Registry       : $($outputs.registryLoginServer)"
 Write-Host "AGC frontend   : $($outputs.agcFrontendFqdn) (TLS name $($script:PocHostname), client certificate required, from external-service only)"
+Write-Host "App Gateway    : $($outputs.appGatewayPublicIp) (pattern 2, TLS name $($script:PocPattern2Hostname), client certificate required, from external-service only)"
+Write-Host "Ingress gateway: $($outputs.ingressPrivateIp) (private; pattern 2, from Application Gateway's subnet $($outputs.appGatewaySubnetPrefix) only)"
 Write-Host "Key Vault      : $($outputs.keyVaultName)"
 $access = if ($OperatorIpAddress) { "only from $OperatorIpAddress" } else { 'open to anyone' }
 Write-Host "external-service: $($outputs.externalServiceUrl) ($access)"

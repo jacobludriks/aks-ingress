@@ -13,6 +13,23 @@ connection it received.
 
 All commands are run in Windows PowerShell from the root of the repository.
 
+## Ingress pattern 2
+
+The same deployment also publishes container-service a second way
+(`.scratch/ingress-comparison/spec.md`). It has not yet been run in Azure.
+
+```
+browser -> external-service -> NSG -> Application Gateway Standard_v2 (frontend mTLS)
+  -> TLS -> Istio internal ingress gateway (private) -> Istio mTLS -> container-service
+```
+
+- Application Gateway answers a missing or untrusted client certificate with HTTP 400, not with a TLS
+  alert, so the page shows outcome `http` and status 400.
+- It cannot present a client certificate to a backend. The ingress gateway verifies nothing about it
+  and admits it by source address: its subnet, together with the SNI name of the pattern.
+- `deploy.ps1` pins the ingress gateway's internal load balancer (subnet, address,
+  `externalTrafficPolicy: Local`) and its replicas with `kubectl`; `verify.ps1` checks them.
+
 ## Prerequisites
 
 ### Tools
@@ -68,7 +85,8 @@ is what `verify.ps1` is for.
 ## Deploy
 
 The resources are billed for as long as they exist: a private AKS cluster with two
-`Standard_D4s_v5` nodes, Application Gateway for Containers, a NAT gateway, a public IP, a container
+`Standard_D4s_v5` nodes, Application Gateway for Containers, an Application Gateway `Standard_v2`
+with its public IP, an internal load balancer, a NAT gateway and its public IP, a container
 registry, an App Service B1 plan and a Key Vault. Tear down when you are done.
 
 ```powershell
@@ -164,7 +182,8 @@ the race with AGC closing the connection. Reload.
 .\scripts\verify.ps1
 ```
 
-It takes a few minutes, prints PASS or FAIL for each of its 14 checks and exits 1 if any fails. It changes nothing except for two
+It takes a few minutes, prints PASS or FAIL for each of its 24 checks (10 of them in
+`verify-pattern-2.ps1`) and exits 1 if any fails. It changes nothing except for two
 short-lived probes in the cluster (a pod, and a pod in a temporary namespace), which it removes.
 Parameters: `-ResourceGroup`, and `-OperatorIpAddress` (your public address, instead of asking
 api.ipify.org). It needs the `certs\` folder that the last deployment used.
@@ -192,6 +211,11 @@ templates.
 The other checks cover the private API server, the absence of public IPs in the cluster, the sidecar
 and strict mTLS, mTLS inside the mesh, the pinned ALB Controller versions, the Gateway API resources,
 AGC's mesh identity at the pod, Key Vault access and the NSG rules.
+
+`verify-pattern-2.ps1` checks pattern 2: the gateway's configuration and NSG, the ingress gateway's
+private address and replicas, backend health, refusal of a caller outside Application Gateway's
+subnet, the full chain (it prints every header the pod received), the ingress gateway's mesh identity,
+both rejections and the blocked direct request.
 
 ## Tear down
 
@@ -236,9 +260,14 @@ Allow half an hour, and more if Azure happens to be upgrading the nodes (see Tro
 | `client.pem` | external-service's client certificate and key | Key Vault |
 | `rogue-ca.crt` | a CA nothing trusts | nowhere |
 | `rogue-client.pem` | client certificate and key from the rogue CA | Key Vault |
+| `pattern-2-origin.pfx`, `.pfx.password`, `.crt` | Application Gateway's listener certificate for `pattern-2.aks-ingress-poc.internal` | Application Gateway |
+| `pattern-2-ingress.crt`, `pattern-2-ingress.key` | the ingress gateway's certificate for `ingress-2.aks-ingress-poc.internal` | cluster Secret |
 
-The private keys of both CAs are discarded. A complete set is reused, whatever its age; the
-certificates are valid for a year. To replace them:
+Application Gateway also gets `ca.crt`, to verify its caller and its backend.
+
+The private keys of both CAs are discarded. A complete set is reused, whatever its age; an incomplete
+one, such as one from before pattern 2, is replaced as a whole. The certificates are valid for a year.
+To replace them:
 
 ```powershell
 .\scripts\new-certificates.ps1 -Force
@@ -332,6 +361,9 @@ This is a proof of concept, not a production design.
 - Public container registry and Key Vault endpoints (with authentication); no private endpoints,
   firewall, forced tunnelling or hub peering; no outbound deny rules.
 - No WAF, DDoS protection, dashboards, alerting, CI/CD, custom domain or user authentication. No real
-  Akamai integration and no Istio ingress gateway.
+  Akamai integration.
+- Pattern 2 has no mutual TLS from Application Gateway into the cluster: the ingress gateway admits
+  it by source address and SNI only, so anything placed in Application Gateway's subnet would be
+  admitted (only Application Gateways can be).
 - Cluster operations use `az aks command invoke`, which is a convenience for an operator rather than
   a delivery pipeline.

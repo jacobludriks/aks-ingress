@@ -2,9 +2,16 @@
 param location string
 param namePrefix string
 param agcSubnetNsgId string
+param appGatewaySubnetNsgId string
 
 var nodeSubnetName = 'aks-nodes'
 var agcSubnetName = 'agc'
+var appGatewaySubnetName = 'app-gateway'
+var appGatewaySubnetPrefix = '10.0.5.0/24'
+var ingressSubnetName = 'istio-ingress'
+// The address the Istio ingress gateway's internal load balancer is pinned to, so that Application
+// Gateway can name it before the cluster has created the load balancer.
+var ingressPrivateIpAddress = '10.0.6.4'
 
 resource natPublicIp 'Microsoft.Network/publicIPAddresses@2024-07-01' = {
   name: 'pip-${namePrefix}-nat'
@@ -71,6 +78,23 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-07-01' = {
           ]
         }
       }
+      // For Application Gateway alone. The ingress gateway admits pattern 2 from this range.
+      {
+        name: appGatewaySubnetName
+        properties: {
+          addressPrefix: appGatewaySubnetPrefix
+          networkSecurityGroup: {
+            id: appGatewaySubnetNsgId
+          }
+        }
+      }
+      // For the frontend of the Istio ingress gateway's internal load balancer.
+      {
+        name: ingressSubnetName
+        properties: {
+          addressPrefix: '10.0.6.0/27'
+        }
+      }
     ]
   }
 }
@@ -78,3 +102,7 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-07-01' = {
 output vnetName string = vnet.name
 output nodeSubnetName string = nodeSubnetName
 output agcSubnetName string = agcSubnetName
+output appGatewaySubnetName string = appGatewaySubnetName
+output appGatewaySubnetPrefix string = appGatewaySubnetPrefix
+output ingressSubnetName string = ingressSubnetName
+output ingressPrivateIpAddress string = ingressPrivateIpAddress
