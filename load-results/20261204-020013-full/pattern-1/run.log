@@ -1,0 +1,227 @@
+Admitted: f8eehbadaufda6c8.fz26.alb.azure.com (4.252.131.120) answers as container-service.aks-ingress-poc.internal
+control-run0-1kb-new-2: control run 0, 1kb, new connections, 2/s for 5s
+time="2026-12-04T02:02:25Z" level=error msg="thresholds on metrics 'errors' have been crossed"
+smoke-run0-1kb-reused-10: smoke run 0, 1kb, reused connections, 10/s for 10s
+succeeded 101, error rate 0, latency p50 2.913763 ms, p99 12.045838 ms, dropped 0
+smoke-run0-1kb-new-10: smoke run 0, 1kb, new connections, 10/s for 10s
+succeeded 100, error rate 0, latency p50 10.8453555 ms, p99 17.16918148000001 ms, dropped 0
+smoke-run0-100kb-reused-10: smoke run 0, 100kb, reused connections, 10/s for 10s
+succeeded 100, error rate 0, latency p50 6.3547535 ms, p99 16.647041770000026 ms, dropped 0
+smoke-run0-100kb-new-10: smoke run 0, 100kb, new connections, 10/s for 10s
+succeeded 101, error rate 0, latency p50 13.468831 ms, p99 19.674996999999998 ms, dropped 0
+warmup-run0-1kb-reused-200: warmup run 0, 1kb, reused connections, 200/s for 30s
+succeeded 6001, error rate 0, latency p50 2.425894 ms, p99 8.737016 ms, dropped 0
+warmup-run0-1kb-new-100: warmup run 0, 1kb, new connections, 100/s for 15s
+succeeded 1501, error rate 0, latency p50 8.962862 ms, p99 17.534588 ms, dropped 0
+warmup-run0-100kb-reused-100: warmup run 0, 100kb, reused connections, 100/s for 15s
+succeeded 1501, error rate 0, latency p50 4.745138 ms, p99 12.565864000000001 ms, dropped 0
+steady-run1-1kb-reused-50: steady run 1, 1kb, reused connections, 50/s for 15s
+succeeded 751, error rate 0, latency p50 2.479066 ms, p99 9.045132500000001 ms, dropped 0
+steady-run1-1kb-reused-200: steady run 1, 1kb, reused connections, 200/s for 15s
+succeeded 3001, error rate 0, latency p50 2.355446 ms, p99 9.923719 ms, dropped 0
+steady-run1-1kb-reused-500: steady run 1, 1kb, reused connections, 500/s for 15s
+succeeded 7501, error rate 0, latency p50 2.281559 ms, p99 11.661526 ms, dropped 0
+ramp-run1-1kb-reused-750: ramp run 1, 1kb, reused connections, 750/s for 15s
+succeeded 11251, error rate 0, latency p50 2.2799929999999997 ms, p99 13.921237 ms, dropped 0
+ramp-run1-1kb-reused-1000: ramp run 1, 1kb, reused connections, 1000/s for 15s
+succeeded 15001, error rate 0, latency p50 2.332444 ms, p99 25.186248 ms, dropped 0
+ramp-run1-1kb-reused-1500: ramp run 1, 1kb, reused connections, 1500/s for 15s
+succeeded 22501, error rate 0, latency p50 2.3283370000000003 ms, p99 175.085076 ms, dropped 0
+ramp-run1-1kb-reused-2000: ramp run 1, 1kb, reused connections, 2000/s for 15s
+succeeded 30001, error rate 0, latency p50 2.378525 ms, p99 423.87655900000004 ms, dropped 0
+ramp-run1-1kb-reused-3000: ramp run 1, 1kb, reused connections, 3000/s for 15s
+succeeded 44505, error rate 0, latency p50 2.448525 ms, p99 576.1988354799994 ms, dropped 496
+ramp-run1-1kb-reused-4000: ramp run 1, 1kb, reused connections, 4000/s for 15s
+succeeded 58567, error rate 0, latency p50 2.601411 ms, p99 565.0057423399994 ms, dropped 1435
+ramp-run1-1kb-reused-5000: ramp run 1, 1kb, reused connections, 5000/s for 15s
+succeeded 72858, error rate 0, latency p50 2.7978085000000004 ms, p99 509.8506799599975 ms, dropped 2143
+ramp-run1-1kb-reused-6000: ramp run 1, 1kb, reused connections, 6000/s for 15s
+succeeded 86835, error rate 0, latency p50 3.7891820000000003 ms, p99 453.0242098000051 ms, dropped 3166
+ramp-run1-1kb-reused-8000: ramp run 1, 1kb, reused connections, 8000/s for 15s
+succeeded 114336, error rate 0, latency p50 24.082559 ms, p99 270.5120378499962 ms, dropped 5665
+ramp-run1-1kb-reused-10000: ramp run 1, 1kb, reused connections, 10000/s for 15s
+time="2026-12-04T02:08:30Z" level=error msg="thresholds on metrics 'succeeded' have been crossed"
+steady-run1-1kb-new-50: steady run 1, 1kb, new connections, 50/s for 15s
+succeeded 750, error rate 0, latency p50 9.519283999999999 ms, p99 17.96339563 ms, dropped 0
+steady-run1-1kb-new-200: steady run 1, 1kb, new connections, 200/s for 15s
+succeeded 3001, error rate 0, latency p50 9.329125 ms, p99 18.409605 ms, dropped 0
+steady-run1-1kb-new-500: steady run 1, 1kb, new connections, 500/s for 15s
+succeeded 7502, error rate 0, latency p50 10.94696 ms, p99 22.34495351999999 ms, dropped 0
+ramp-run1-1kb-new-750: ramp run 1, 1kb, new connections, 750/s for 15s
+succeeded 11251, error rate 0, latency p50 13.062866 ms, p99 29.962299 ms, dropped 0
+ramp-run1-1kb-new-1000: ramp run 1, 1kb, new connections, 1000/s for 15s
+succeeded 15000, error rate 0, latency p50 19.188538 ms, p99 77.96234473999999 ms, dropped 0
+ramp-run1-1kb-new-1500: ramp run 1, 1kb, new connections, 1500/s for 15s
+time="2026-12-04T02:10:26Z" level=error msg="thresholds on metrics 'succeeded' have been crossed"
+steady-run1-100kb-reused-50: steady run 1, 100kb, reused connections, 50/s for 15s
+succeeded 751, error rate 0, latency p50 5.317685999999999 ms, p99 14.1926235 ms, dropped 0
+steady-run1-100kb-reused-200: steady run 1, 100kb, reused connections, 200/s for 15s
+succeeded 3001, error rate 0, latency p50 4.389556 ms, p99 13.577794999999998 ms, dropped 0
+steady-run1-100kb-reused-500: steady run 1, 100kb, reused connections, 500/s for 15s
+succeeded 7501, error rate 0, latency p50 4.55102 ms, p99 15.263832 ms, dropped 0
+ramp-run1-100kb-reused-750: ramp run 1, 100kb, reused connections, 750/s for 15s
+succeeded 11251, error rate 0, latency p50 4.535618 ms, p99 19.858506499999997 ms, dropped 0
+ramp-run1-100kb-reused-1000: ramp run 1, 100kb, reused connections, 1000/s for 15s
+succeeded 15000, error rate 0, latency p50 4.5264975 ms, p99 37.869816780000036 ms, dropped 0
+ramp-run1-100kb-reused-1500: ramp run 1, 100kb, reused connections, 1500/s for 15s
+succeeded 22501, error rate 0, latency p50 4.513921 ms, p99 319.301918 ms, dropped 0
+ramp-run1-100kb-reused-2000: ramp run 1, 100kb, reused connections, 2000/s for 15s
+succeeded 29957, error rate 0, latency p50 4.6696670000000005 ms, p99 666.0647573599995 ms, dropped 44
+ramp-run1-100kb-reused-3000: ramp run 1, 100kb, reused connections, 3000/s for 15s
+succeeded 43637, error rate 0, latency p50 6.122701 ms, p99 842.3446538399998 ms, dropped 1364
+ramp-run1-100kb-reused-4000: ramp run 1, 100kb, reused connections, 4000/s for 15s
+succeeded 57376, error rate 0, latency p50 53.0558245 ms, p99 788.8642560000001 ms, dropped 2624
+ramp-run1-100kb-reused-5000: ramp run 1, 100kb, reused connections, 5000/s for 15s
+time="2026-12-04T02:13:35Z" level=error msg="thresholds on metrics 'succeeded' have been crossed"
+steady-run1-100kb-new-50: steady run 1, 100kb, new connections, 50/s for 15s
+succeeded 750, error rate 0, latency p50 12.5053845 ms, p99 22.965206419999994 ms, dropped 0
+steady-run1-100kb-new-200: steady run 1, 100kb, new connections, 200/s for 15s
+succeeded 3001, error rate 0, latency p50 13.024317 ms, p99 25.070459 ms, dropped 0
+steady-run1-100kb-new-500: steady run 1, 100kb, new connections, 500/s for 15s
+succeeded 7501, error rate 0, latency p50 14.5609 ms, p99 28.008376 ms, dropped 0
+ramp-run1-100kb-new-750: ramp run 1, 100kb, new connections, 750/s for 15s
+succeeded 11251, error rate 0, latency p50 17.977572000000002 ms, p99 37.668363 ms, dropped 0
+ramp-run1-100kb-new-1000: ramp run 1, 100kb, new connections, 1000/s for 15s
+succeeded 15001, error rate 0, latency p50 33.86423 ms, p99 260.691357 ms, dropped 0
+ramp-run1-100kb-new-1500: ramp run 1, 100kb, new connections, 1500/s for 15s
+time="2026-12-04T02:15:31Z" level=error msg="thresholds on metrics 'latency, succeeded' have been crossed"
+steady-run2-1kb-reused-50: steady run 2, 1kb, reused connections, 50/s for 15s
+succeeded 751, error rate 0, latency p50 2.794586 ms, p99 9.532898 ms, dropped 0
+steady-run2-1kb-reused-200: steady run 2, 1kb, reused connections, 200/s for 15s
+succeeded 3001, error rate 0, latency p50 2.4266229999999998 ms, p99 11.332132999999999 ms, dropped 0
+steady-run2-1kb-reused-500: steady run 2, 1kb, reused connections, 500/s for 15s
+succeeded 7501, error rate 0, latency p50 2.3430150000000003 ms, p99 12.710401 ms, dropped 0
+ramp-run2-1kb-reused-750: ramp run 2, 1kb, reused connections, 750/s for 15s
+succeeded 11251, error rate 0, latency p50 2.324872 ms, p99 14.0168175 ms, dropped 0
+ramp-run2-1kb-reused-1000: ramp run 2, 1kb, reused connections, 1000/s for 15s
+succeeded 15001, error rate 0, latency p50 2.342933 ms, p99 21.009521 ms, dropped 0
+ramp-run2-1kb-reused-1500: ramp run 2, 1kb, reused connections, 1500/s for 15s
+succeeded 22501, error rate 0, latency p50 2.361482 ms, p99 164.84208900000002 ms, dropped 0
+ramp-run2-1kb-reused-2000: ramp run 2, 1kb, reused connections, 2000/s for 15s
+succeeded 30002, error rate 0, latency p50 2.4323239999999995 ms, p99 443.4419252799997 ms, dropped 0
+ramp-run2-1kb-reused-3000: ramp run 2, 1kb, reused connections, 3000/s for 15s
+succeeded 44452, error rate 0, latency p50 2.536823 ms, p99 580.49000724 ms, dropped 549
+ramp-run2-1kb-reused-4000: ramp run 2, 1kb, reused connections, 4000/s for 15s
+succeeded 58661, error rate 0, latency p50 2.733289 ms, p99 557.2625422000009 ms, dropped 1340
+ramp-run2-1kb-reused-5000: ramp run 2, 1kb, reused connections, 5000/s for 15s
+succeeded 72575, error rate 0, latency p50 3.297071 ms, p99 593.1581899599946 ms, dropped 2426
+ramp-run2-1kb-reused-6000: ramp run 2, 1kb, reused connections, 6000/s for 15s
+succeeded 86621, error rate 0, latency p50 5.841496 ms, p99 419.0343840000004 ms, dropped 3380
+ramp-run2-1kb-reused-8000: ramp run 2, 1kb, reused connections, 8000/s for 15s
+succeeded 114678, error rate 0, latency p50 11.164016 ms, p99 225.5112788499983 ms, dropped 5331
+ramp-run2-1kb-reused-10000: ramp run 2, 1kb, reused connections, 10000/s for 15s
+time="2026-12-04T02:19:35Z" level=error msg="thresholds on metrics 'succeeded' have been crossed"
+steady-run2-1kb-new-50: steady run 2, 1kb, new connections, 50/s for 15s
+succeeded 751, error rate 0, latency p50 9.548413 ms, p99 17.9908555 ms, dropped 0
+steady-run2-1kb-new-200: steady run 2, 1kb, new connections, 200/s for 15s
+succeeded 3000, error rate 0, latency p50 9.3573325 ms, p99 19.20091995999994 ms, dropped 0
+steady-run2-1kb-new-500: steady run 2, 1kb, new connections, 500/s for 15s
+succeeded 7501, error rate 0, latency p50 10.82828 ms, p99 22.553279999999997 ms, dropped 0
+ramp-run2-1kb-new-750: ramp run 2, 1kb, new connections, 750/s for 15s
+succeeded 11251, error rate 0, latency p50 13.2431 ms, p99 29.187268 ms, dropped 0
+ramp-run2-1kb-new-1000: ramp run 2, 1kb, new connections, 1000/s for 15s
+succeeded 15001, error rate 0, latency p50 19.025377 ms, p99 70.854172 ms, dropped 0
+ramp-run2-1kb-new-1500: ramp run 2, 1kb, new connections, 1500/s for 15s
+time="2026-12-04T02:21:32Z" level=error msg="thresholds on metrics 'succeeded' have been crossed"
+steady-run2-100kb-reused-50: steady run 2, 100kb, reused connections, 50/s for 15s
+succeeded 751, error rate 0, latency p50 4.770027 ms, p99 13.2653805 ms, dropped 0
+steady-run2-100kb-reused-200: steady run 2, 100kb, reused connections, 200/s for 15s
+succeeded 3001, error rate 0, latency p50 4.476776 ms, p99 13.77613 ms, dropped 0
+steady-run2-100kb-reused-500: steady run 2, 100kb, reused connections, 500/s for 15s
+succeeded 7501, error rate 0, latency p50 4.515509000000001 ms, p99 15.277211 ms, dropped 0
+ramp-run2-100kb-reused-750: ramp run 2, 100kb, reused connections, 750/s for 15s
+succeeded 11250, error rate 0, latency p50 4.540426500000001 ms, p99 18.71820288 ms, dropped 0
+ramp-run2-100kb-reused-1000: ramp run 2, 100kb, reused connections, 1000/s for 15s
+succeeded 15000, error rate 0, latency p50 4.553934 ms, p99 40.340502680000014 ms, dropped 0
+ramp-run2-100kb-reused-1500: ramp run 2, 100kb, reused connections, 1500/s for 15s
+succeeded 22501, error rate 0, latency p50 4.492803 ms, p99 368.33374200000003 ms, dropped 0
+ramp-run2-100kb-reused-2000: ramp run 2, 100kb, reused connections, 2000/s for 15s
+succeeded 29845, error rate 0, latency p50 4.633756000000001 ms, p99 661.4287042800004 ms, dropped 156
+ramp-run2-100kb-reused-3000: ramp run 2, 100kb, reused connections, 3000/s for 15s
+succeeded 43668, error rate 0, latency p50 6.192690499999999 ms, p99 792.3700824200001 ms, dropped 1334
+ramp-run2-100kb-reused-4000: ramp run 2, 100kb, reused connections, 4000/s for 15s
+succeeded 57278, error rate 0, latency p50 29.176006 ms, p99 875.4053247999987 ms, dropped 2723
+ramp-run2-100kb-reused-5000: ramp run 2, 100kb, reused connections, 5000/s for 15s
+time="2026-12-04T02:24:41Z" level=error msg="thresholds on metrics 'succeeded' have been crossed"
+steady-run2-100kb-new-50: steady run 2, 100kb, new connections, 50/s for 15s
+succeeded 751, error rate 0, latency p50 12.668472000000001 ms, p99 20.750861 ms, dropped 0
+steady-run2-100kb-new-200: steady run 2, 100kb, new connections, 200/s for 15s
+succeeded 3001, error rate 0, latency p50 12.805652 ms, p99 20.373876000000003 ms, dropped 0
+steady-run2-100kb-new-500: steady run 2, 100kb, new connections, 500/s for 15s
+succeeded 7500, error rate 0, latency p50 14.590885499999999 ms, p99 28.807656700000017 ms, dropped 0
+ramp-run2-100kb-new-750: ramp run 2, 100kb, new connections, 750/s for 15s
+succeeded 11252, error rate 0, latency p50 18.118851 ms, p99 48.354029139999966 ms, dropped 0
+ramp-run2-100kb-new-1000: ramp run 2, 100kb, new connections, 1000/s for 15s
+succeeded 14999, error rate 0, latency p50 30.689017999999997 ms, p99 75.75349650000001 ms, dropped 0
+ramp-run2-100kb-new-1500: ramp run 2, 100kb, new connections, 1500/s for 15s
+time="2026-12-04T02:26:37Z" level=error msg="thresholds on metrics 'latency, succeeded' have been crossed"
+steady-run3-1kb-reused-50: steady run 3, 1kb, reused connections, 50/s for 15s
+succeeded 750, error rate 0, latency p50 2.608279 ms, p99 10.092997949999999 ms, dropped 0
+steady-run3-1kb-reused-200: steady run 3, 1kb, reused connections, 200/s for 15s
+succeeded 3001, error rate 0, latency p50 2.266423 ms, p99 10.054624 ms, dropped 0
+steady-run3-1kb-reused-500: steady run 3, 1kb, reused connections, 500/s for 15s
+succeeded 7501, error rate 0, latency p50 2.336964 ms, p99 11.111374 ms, dropped 0
+ramp-run3-1kb-reused-750: ramp run 3, 1kb, reused connections, 750/s for 15s
+succeeded 11251, error rate 0, latency p50 2.3025320000000002 ms, p99 14.0972435 ms, dropped 0
+ramp-run3-1kb-reused-1000: ramp run 3, 1kb, reused connections, 1000/s for 15s
+succeeded 15001, error rate 0, latency p50 2.331982 ms, p99 89.004998 ms, dropped 0
+ramp-run3-1kb-reused-1500: ramp run 3, 1kb, reused connections, 1500/s for 15s
+succeeded 22501, error rate 0, latency p50 2.340927 ms, p99 178.64428099999998 ms, dropped 0
+ramp-run3-1kb-reused-2000: ramp run 3, 1kb, reused connections, 2000/s for 15s
+succeeded 30001, error rate 0, latency p50 2.393194 ms, p99 446.766608 ms, dropped 0
+ramp-run3-1kb-reused-3000: ramp run 3, 1kb, reused connections, 3000/s for 15s
+succeeded 44549, error rate 0, latency p50 2.590151 ms, p99 591.9557510799991 ms, dropped 451
+ramp-run3-1kb-reused-4000: ramp run 3, 1kb, reused connections, 4000/s for 15s
+succeeded 58417, error rate 0, latency p50 2.743831 ms, p99 613.5151873199994 ms, dropped 1584
+ramp-run3-1kb-reused-5000: ramp run 3, 1kb, reused connections, 5000/s for 15s
+succeeded 72736, error rate 0, latency p50 3.240471 ms, p99 505.45969239999647 ms, dropped 2265
+ramp-run3-1kb-reused-6000: ramp run 3, 1kb, reused connections, 6000/s for 15s
+succeeded 86923, error rate 0, latency p50 5.762849999999999 ms, p99 405.7346370399997 ms, dropped 3078
+ramp-run3-1kb-reused-8000: ramp run 3, 1kb, reused connections, 8000/s for 15s
+succeeded 114818, error rate 0, latency p50 20.2315945 ms, p99 209.0670473400002 ms, dropped 5182
+ramp-run3-1kb-reused-10000: ramp run 3, 1kb, reused connections, 10000/s for 15s
+time="2026-12-04T02:30:41Z" level=error msg="thresholds on metrics 'succeeded' have been crossed"
+steady-run3-1kb-new-50: steady run 3, 1kb, new connections, 50/s for 15s
+succeeded 750, error rate 0, latency p50 9.693725 ms, p99 16.089988319999996 ms, dropped 0
+steady-run3-1kb-new-200: steady run 3, 1kb, new connections, 200/s for 15s
+succeeded 3001, error rate 0, latency p50 9.332668 ms, p99 17.35261 ms, dropped 0
+steady-run3-1kb-new-500: steady run 3, 1kb, new connections, 500/s for 15s
+succeeded 7500, error rate 0, latency p50 10.861721 ms, p99 21.739710470000006 ms, dropped 0
+ramp-run3-1kb-new-750: ramp run 3, 1kb, new connections, 750/s for 15s
+succeeded 11251, error rate 0, latency p50 13.092300999999999 ms, p99 37.2172245 ms, dropped 0
+ramp-run3-1kb-new-1000: ramp run 3, 1kb, new connections, 1000/s for 15s
+succeeded 15001, error rate 0, latency p50 18.325496 ms, p99 46.171580000000006 ms, dropped 0
+ramp-run3-1kb-new-1500: ramp run 3, 1kb, new connections, 1500/s for 15s
+time="2026-12-04T02:32:37Z" level=error msg="thresholds on metrics 'succeeded' have been crossed"
+steady-run3-100kb-reused-50: steady run 3, 100kb, reused connections, 50/s for 15s
+succeeded 751, error rate 0, latency p50 4.164969 ms, p99 11.619501499999998 ms, dropped 0
+steady-run3-100kb-reused-200: steady run 3, 100kb, reused connections, 200/s for 15s
+succeeded 3001, error rate 0, latency p50 4.584809 ms, p99 14.031346 ms, dropped 0
+steady-run3-100kb-reused-500: steady run 3, 100kb, reused connections, 500/s for 15s
+succeeded 7501, error rate 0, latency p50 4.524243 ms, p99 15.544467000000001 ms, dropped 0
+ramp-run3-100kb-reused-750: ramp run 3, 100kb, reused connections, 750/s for 15s
+succeeded 11251, error rate 0, latency p50 4.507695 ms, p99 19.4971695 ms, dropped 0
+ramp-run3-100kb-reused-1000: ramp run 3, 100kb, reused connections, 1000/s for 15s
+succeeded 15001, error rate 0, latency p50 4.551483 ms, p99 39.879977 ms, dropped 0
+ramp-run3-100kb-reused-1500: ramp run 3, 100kb, reused connections, 1500/s for 15s
+succeeded 22501, error rate 0, latency p50 4.5101249999999995 ms, p99 318.571725 ms, dropped 0
+ramp-run3-100kb-reused-2000: ramp run 3, 100kb, reused connections, 2000/s for 15s
+succeeded 29909, error rate 0, latency p50 4.627547 ms, p99 689.1632073599992 ms, dropped 91
+ramp-run3-100kb-reused-3000: ramp run 3, 100kb, reused connections, 3000/s for 15s
+succeeded 43787, error rate 0, latency p50 4.476378 ms, p99 803.65587934 ms, dropped 1214
+ramp-run3-100kb-reused-4000: ramp run 3, 100kb, reused connections, 4000/s for 15s
+succeeded 57348, error rate 0, latency p50 9.691778 ms, p99 883.8001659899991 ms, dropped 2653
+ramp-run3-100kb-reused-5000: ramp run 3, 100kb, reused connections, 5000/s for 15s
+time="2026-12-04T02:35:47Z" level=error msg="thresholds on metrics 'succeeded' have been crossed"
+steady-run3-100kb-new-50: steady run 3, 100kb, new connections, 50/s for 15s
+succeeded 750, error rate 0, latency p50 12.585597499999999 ms, p99 20.71534779 ms, dropped 0
+steady-run3-100kb-new-200: steady run 3, 100kb, new connections, 200/s for 15s
+succeeded 3000, error rate 0, latency p50 12.9241505 ms, p99 22.07612275 ms, dropped 0
+steady-run3-100kb-new-500: steady run 3, 100kb, new connections, 500/s for 15s
+succeeded 7500, error rate 0, latency p50 14.501620500000001 ms, p99 29.54230453000002 ms, dropped 0
+ramp-run3-100kb-new-750: ramp run 3, 100kb, new connections, 750/s for 15s
+succeeded 11250, error rate 0, latency p50 18.0749985 ms, p99 54.41774272000003 ms, dropped 0
+ramp-run3-100kb-new-1000: ramp run 3, 100kb, new connections, 1000/s for 15s
+succeeded 15001, error rate 0, latency p50 30.594469000000004 ms, p99 73.32489100000001 ms, dropped 0
+ramp-run3-100kb-new-1500: ramp run 3, 100kb, new connections, 1500/s for 15s
+time="2026-12-04T02:37:43Z" level=error msg="thresholds on metrics 'latency, succeeded' have been crossed"

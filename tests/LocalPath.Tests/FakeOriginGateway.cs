@@ -17,9 +17,9 @@ namespace LocalPath.Tests;
 /// certificate during TLS, like real AGC; as pattern 2's or 3's it completes the handshake and answers
 /// HTTP 400, as Application Gateway is documented to do in strict mode. Pattern 1's can be told to
 /// answer 400 too, so that a test can read which certificate was offered. Unlike the real gateways it
-/// does not list the issuers it accepts (SChannel will not without machine settings). The behaviour and
-/// chains of patterns 2 and 3 have not been observed in Azure. It proves nothing about real AGC,
-/// Application Gateway, API Management or Istio.
+/// does not list the issuers it accepts (SChannel will not without machine settings). Pattern 2's chain,
+/// added headers and 400 answers follow what was observed in Azure on 2026-12-04; pattern 3's have not
+/// been observed. It proves nothing about real AGC, Application Gateway, API Management or Istio.
 /// </summary>
 public sealed class FakeOriginGateway : IAsyncDisposable
 {
@@ -30,8 +30,11 @@ public sealed class FakeOriginGateway : IAsyncDisposable
 
     public const string ApiManagementAddress = "10.0.7.4";
 
-    /// <summary>Real AGC adds the TLS fingerprint of its caller.</summary>
-    private const string Fingerprint = "fake-agc-ja4-fingerprint";
+    /// <summary>The name Application Gateway calls the ingress gateway by.</summary>
+    private const string IngressHostname = "ingress-2.aks-ingress-poc.internal";
+
+    /// <summary>Real AGC and Application Gateway add the TLS fingerprint of their caller.</summary>
+    private const string Fingerprint = "fake-ja4-fingerprint";
 
     private readonly WebApplication _app;
     private readonly HttpClient _backend;
@@ -123,9 +126,11 @@ public sealed class FakeOriginGateway : IAsyncDisposable
             _ => [peerAndPort, ApplicationGatewayAddress, ApiManagementAddress],
         };
         var received = string.Join(", ", headers["X-Forwarded-For"].ToArray());
-        // Real AGC appends after a bare comma, without a space.
+        // Real AGC and the Istio ingress gateway append after a bare comma, Application Gateway after a
+        // comma and a space.
+        var chain = string.Join(',', appended);
         headers["X-Forwarded-For"] = forwardedForOverride
-            ?? string.Join(',', received.Length == 0 ? appended : appended.Prepend(received));
+            ?? (received.Length == 0 ? chain : received + (pattern == 1 ? "," : ", ") + chain);
         // These replace whatever the caller sent. The last is how container-service learns the pattern.
         headers["X-Forwarded-Proto"] = "https";
         headers["X-Request-Id"] = RequestId;
@@ -134,9 +139,19 @@ public sealed class FakeOriginGateway : IAsyncDisposable
         {
             headers.Remove("X-Ingress-Pattern");
         }
-        if (pattern == 1)
+        if (pattern is 1 or 2)
         {
             headers["X-Azure-JA4-Fingerprint"] = Fingerprint;
+        }
+        if (pattern == 2)
+        {
+            // Application Gateway keeps the caller's host name aside and calls the ingress gateway by
+            // that gateway's own.
+            headers["X-Original-Host"] = headers.Host;
+            headers["X-Original-URL"] = context.Request.Path.ToUriComponent() + context.Request.QueryString;
+            headers["X-Forwarded-Port"] = "443";
+            headers["X-AppGW-Trace-Id"] = "fake-appgw-trace-id";
+            headers.Host = IngressHostname;
         }
 
         using var request = new HttpRequestMessage(

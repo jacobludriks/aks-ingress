@@ -100,7 +100,7 @@ function Get-LimitingComponent($Step, $Samples, [hashtable]$Limits) {
         return @{ Component = 'load generator CPU (the pattern may sustain more)'; Evidence = $generator }
     }
     # Metrics lag behind by some seconds.
-    $during = @($Samples | Where-Object { $_.Epoch -ge $Step.start + 20 -and $_.Epoch -le $Step.end + 20 })
+    $during = @($Samples | Where-Object { $_.Epoch -ge $Step.start + 10 -and $_.Epoch -le $Step.end + 20 })
     if ($during.Count -eq 0) {
         return @{ Component = 'not determined: no cluster sample during the failing step'; Evidence = $generator }
     }

@@ -1,0 +1,16 @@
+time="2026-12-04T01:16:20Z" level=warning msg="Request Failed" error="Get \"https://pattern-2.aks-ingress-poc.internal/payload/1kb\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+time="2026-12-04T01:16:20Z" level=warning msg="failed: status 0, 0 bytes, x509: unknown authority" source=console
+time="2026-12-04T01:16:21Z" level=warning msg="Request Failed" error="Get \"https://pattern-2.aks-ingress-poc.internal/payload/1kb\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+time="2026-12-04T01:16:21Z" level=warning msg="failed: status 0, 0 bytes, x509: unknown authority" source=console
+time="2026-12-04T01:16:21Z" level=warning msg="Request Failed" error="Get \"https://pattern-2.aks-ingress-poc.internal/payload/1kb\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+time="2026-12-04T01:16:21Z" level=warning msg="failed: status 0, 0 bytes, x509: unknown authority" source=console
+time="2026-12-04T01:16:22Z" level=warning msg="Request Failed" error="Get \"https://pattern-2.aks-ingress-poc.internal/payload/1kb\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+time="2026-12-04T01:16:22Z" level=warning msg="Request Failed" error="Get \"https://pattern-2.aks-ingress-poc.internal/payload/1kb\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+time="2026-12-04T01:16:23Z" level=warning msg="Request Failed" error="Get \"https://pattern-2.aks-ingress-poc.internal/payload/1kb\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+time="2026-12-04T01:16:23Z" level=warning msg="Request Failed" error="Get \"https://pattern-2.aks-ingress-poc.internal/payload/1kb\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+time="2026-12-04T01:16:24Z" level=warning msg="Request Failed" error="Get \"https://pattern-2.aks-ingress-poc.internal/payload/1kb\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+time="2026-12-04T01:16:24Z" level=warning msg="Request Failed" error="Get \"https://pattern-2.aks-ingress-poc.internal/payload/1kb\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+time="2026-12-04T01:16:25Z" level=warning msg="Request Failed" error="Get \"https://pattern-2.aks-ingress-poc.internal/payload/1kb\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+time="2026-12-04T01:16:25Z" level=warning msg="Request Failed" error="Get \"https://pattern-2.aks-ingress-poc.internal/payload/1kb\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+succeeded 0, error rate 1, latency p50 0 ms, p99 0 ms, dropped 0
+time="2026-12-04T01:16:25Z" level=error msg="thresholds on metrics 'errors' have been crossed"

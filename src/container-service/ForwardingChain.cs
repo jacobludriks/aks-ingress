@@ -20,8 +20,8 @@ internal static class ForwardingChain
         EndUser,
     ];
 
-    // The chains of patterns 2 and 3 are what the products are expected to append; they have yet to be
-    // observed in Azure.
+    // Pattern 2's chain is as observed in Azure on 2026-12-04: Application Gateway appends its caller
+    // with the port. Pattern 3's is what the products are expected to append; it has yet to be observed.
     private const string OutboundViaApplicationGateway =
         "external-service outbound address (appended by Application Gateway)";
 

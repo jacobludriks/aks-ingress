@@ -113,7 +113,8 @@ while IFS=$'\t' read -r id phase run payload connection rate seconds max_errors 
     smoke) [ "$code" -eq 0 ] || smoke_failures="$smoke_failures $id" ;;
     ramp) [ "$code" -eq 0 ] || ramp_ended[$key]=yes ;;
   esac
-  sleep 10
+  # Longer after a step that was not sustained, so that its backlog does not spill into the next.
+  if [ "$code" -eq 0 ]; then sleep 3; else sleep 10; fi
 done 3< plan.tsv
 
 rm -f "$results/cpu"
