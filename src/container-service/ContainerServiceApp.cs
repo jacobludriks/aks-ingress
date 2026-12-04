@@ -10,6 +10,7 @@ public static class ContainerServiceApp
         // In Kubernetes the machine name is the pod name; POD_NAME overrides it.
         var podName = app.Configuration["POD_NAME"] ?? Environment.MachineName;
 
+        PayloadEndpoint.Map(app);
         app.MapGet("/{**path}", (HttpContext context) =>
             Results.Content(ConnectionPage.Render(context, podName), "text/html; charset=utf-8"));
 

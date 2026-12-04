@@ -2,7 +2,7 @@
 .SYNOPSIS
 Removes everything deploy.ps1 created: the PoC resource group, the AKS node resource group, the
 role assignments scoped inside them, the soft-deleted Key Vault left behind and the generated
-certificates. Safe to run again after a partial failure. A node resource group that outlived its
+certificates. A load generator that load-test.ps1 left in the resource group goes with it. Safe to run again after a partial failure. A node resource group that outlived its
 cluster is deleted only if it is demonstrably this PoC's; otherwise it and its role assignments are
 left alone and reported.
 
@@ -136,6 +136,12 @@ foreach ($assignment in @(Get-PocRoleAssignments)) { $leftovers += "role assignm
 foreach ($vault in @(Get-PocDeletedKeyVaults)) { $leftovers += "soft-deleted Key Vault $($vault.name)" }
 if ($leftovers.Count -gt 0) { throw "Teardown is incomplete:`n$($leftovers -join "`n")" }
 Write-Host "Removed: $ResourceGroup, $nodeResourceGroup, the role assignments inside them and any soft-deleted Key Vault."
+
+# A load generator went with the resource group; what reached it stays behind here.
+if (Test-Path -LiteralPath $script:LoadGeneratorDirectory) {
+    Remove-Item -Recurse -Force -LiteralPath $script:LoadGeneratorDirectory
+    Write-Host "Removed the load generator's SSH key from $($script:LoadGeneratorDirectory)."
+}
 
 # The certificates belonged to that environment; the next deployment generates new ones.
 $generated = $script:CertificateFiles |

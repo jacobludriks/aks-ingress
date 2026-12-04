@@ -23,6 +23,8 @@ $script:CertificateDirectory = Join-Path $script:RepoRoot 'certs'
 $script:CertificateFiles = 'ca.crt', 'server.crt', 'server.key', 'client.pem', 'rogue-ca.crt', 'rogue-client.pem',
     'pattern-2-origin.crt', 'pattern-2-origin.pfx', 'pattern-2-origin.pfx.password',
     'pattern-2-ingress.crt', 'pattern-2-ingress.key'
+# Where load-test.ps1 keeps what it uses to reach the load generator.
+$script:LoadGeneratorDirectory = Join-Path $script:CertificateDirectory 'load-generator'
 # ALB Controller and its Service Mesh Extension: the two charts are released together, so one version.
 $script:AlbVersion = '1.13.1'
 $script:AlbChartRepository = 'oci://mcr.microsoft.com/application-lb/charts'
