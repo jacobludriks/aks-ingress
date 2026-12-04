@@ -17,10 +17,10 @@ namespace LocalPath.Tests;
 /// certificate during TLS, like real AGC; as pattern 2's or 3's it completes the handshake and answers
 /// HTTP 400, as Application Gateway is documented to do in strict mode. Pattern 1's can be told to
 /// answer 400 too, so that a test can read which certificate was offered. Unlike the real gateways it
-/// does not list the issuers it accepts (SChannel will not without machine settings). Pattern 2's chain,
-/// added headers and 400 answers follow what was observed in Azure on 2026-12-04. Pattern 3's have not
-/// been observed: what Application Gateway does is taken from pattern 2, what API Management appends and
-/// passes on is expected. It proves nothing about real AGC, Application Gateway, API Management or Istio.
+/// does not list the issuers it accepts (SChannel will not without machine settings). The chains and 400
+/// answers of patterns 2 and 3 and the headers Application Gateway adds follow what was observed in Azure
+/// on 2026-12-04. The further headers API Management adds there are not imitated. It proves nothing about
+/// real AGC, Application Gateway, API Management or Istio.
 /// </summary>
 public sealed class FakeOriginGateway : IAsyncDisposable
 {
