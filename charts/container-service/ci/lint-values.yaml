@@ -6,3 +6,6 @@ hostname: container-service.example
 agc:
   resourceId: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ServiceNetworking/trafficControllers/example
   frontendName: frontend
+pattern2:
+  ingressHostname: ingress-2.example
+  callerCidr: 10.0.5.0/24

@@ -5,20 +5,27 @@ namespace LocalPath.Tests;
 /// <summary>The pattern choice beside the certificate test modes, and what is refused.</summary>
 public class PatternChoiceTests
 {
+    /// <summary>
+    /// Application Gateway, the origin gateway of patterns 2 and 3, completes the handshake and refuses
+    /// with HTTP 400.
+    /// </summary>
     [Theory]
-    [InlineData(2, "none")]
-    [InlineData(2, "rogue")]
-    [InlineData(3, "none")]
-    [InlineData(3, "rogue")]
-    public async Task Each_pattern_rejects_a_missing_or_rogue_certificate(int pattern, string mode)
+    [InlineData(2, "none", "no client certificate")]
+    [InlineData(2, "rogue", "CN=rogue-external-service")]
+    [InlineData(3, "none", "no client certificate")]
+    [InlineData(3, "rogue", "CN=rogue-external-service")]
+    public async Task Application_Gateway_rejects_a_missing_or_rogue_certificate_with_HTTP_400(
+        int pattern, string mode, string presented)
     {
         await using var path = await LocalPathHarness.StartAsync();
 
         var page = await path.BrowseAsync($"/?ingress-pattern={pattern}&client-certificate={mode}");
 
-        Assert.Equal(HttpStatusCode.BadGateway, page.Status);
+        Assert.Equal(HttpStatusCode.BadRequest, page.Status);
         Assert.Equal(mode, page.Mode);
-        Assert.Equal("tls-failure", page.Outcome);
+        Assert.Equal("400", page.ExternalText("agc-status"));
+        // The origin gateway's own answer: the request never reached container-service.
+        Assert.Equal($"Refused: {presented}", page.ReceivedHtml);
         Assert.StartsWith($"GET https://127.0.0.1:{path.GatewayPort(pattern)}/", page.ExternalText("sent-request"));
     }
 

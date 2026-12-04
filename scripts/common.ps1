@@ -13,10 +13,16 @@ $script:PocTagValue = 'aks-ingress-poc'
 $script:DeploymentName = 'aks-ingress-poc'
 # The made-up name AGC's server certificate carries; external-service sends it as SNI and Host.
 $script:PocHostname = 'container-service.aks-ingress-poc.internal'
+# Pattern 2's made-up names: the one its Application Gateway listener answers to, which
+# external-service sends as SNI and Host, and the one that gateway sends on to the Istio ingress gateway.
+$script:PocPattern2Hostname = 'pattern-2.aks-ingress-poc.internal'
+$script:PocPattern2IngressHostname = 'ingress-2.aks-ingress-poc.internal'
 # Where new-certificates.ps1 writes certificates and private keys. Ignored by git.
 $script:CertificateDirectory = Join-Path $script:RepoRoot 'certs'
-# The files it writes there.
-$script:CertificateFiles = 'ca.crt', 'server.crt', 'server.key', 'client.pem', 'rogue-ca.crt', 'rogue-client.pem'
+# The files it writes there. A set lacking any of them is replaced.
+$script:CertificateFiles = 'ca.crt', 'server.crt', 'server.key', 'client.pem', 'rogue-ca.crt', 'rogue-client.pem',
+    'pattern-2-origin.crt', 'pattern-2-origin.pfx', 'pattern-2-origin.pfx.password',
+    'pattern-2-ingress.crt', 'pattern-2-ingress.key'
 # ALB Controller and its Service Mesh Extension: the two charts are released together, so one version.
 $script:AlbVersion = '1.13.1'
 $script:AlbChartRepository = 'oci://mcr.microsoft.com/application-lb/charts'
@@ -175,22 +181,23 @@ function New-ZipPackage([string]$Directory, [string]$Package) {
     finally { $zip.Dispose() }
 }
 
-# Browses external-service until it shows the page that came back through AGC. A freshly deployed app
-# takes a while to start, and AGC a while to follow a changed allowlist.
-function Wait-ExternalService([string]$Url, [int]$TimeoutMinutes = 8) {
+# Browses external-service until it shows the page that came back through AGC, or whatever the URL
+# asks for (-Through names it). A freshly deployed app takes a while to start, and an origin gateway a
+# while to follow a changed allowlist.
+function Wait-ExternalService([string]$Url, [int]$TimeoutMinutes = 8, [string]$Through = 'AGC') {
     $until = (Get-Date).AddMinutes($TimeoutMinutes)
     while ($true) {
         try {
             $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 60
             if ($response.Content -match 'data-outcome="http"') {
-                Write-Host "HTTP $([int]$response.StatusCode) from $Url, with the page returned through AGC."
+                Write-Host "HTTP $([int]$response.StatusCode) from $Url, with the page returned through $Through."
                 return
             }
             $last = $response.Content
         }
         catch {
             $last = $_.Exception.Message
-            # A 502 from external-service carries its report of what went wrong with AGC.
+            # A 502 from external-service carries its report of what went wrong with the target.
             if ($_.Exception -is [Net.WebException] -and $_.Exception.Response) {
                 $reader = New-Object IO.StreamReader $_.Exception.Response.GetResponseStream()
                 try { $body = $reader.ReadToEnd() } finally { $reader.Dispose() }
@@ -198,7 +205,7 @@ function Wait-ExternalService([string]$Url, [int]$TimeoutMinutes = 8) {
                 if ($report.Success) { $last += " $($report.Value)" }
             }
         }
-        if ((Get-Date) -gt $until) { throw "external-service did not return the page through AGC within $TimeoutMinutes minutes. Last answer: $last" }
+        if ((Get-Date) -gt $until) { throw "external-service did not return the page through $Through within $TimeoutMinutes minutes. Last answer: $last" }
         Write-Host "Not yet: $last"
         Start-Sleep -Seconds 20
     }

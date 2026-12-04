@@ -16,6 +16,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'ingress-gateway.ps1')
 
 $script:Results = @()
 
@@ -43,7 +44,7 @@ function Get-ProbeValue([string]$Logs, [string]$Key) {
 
 # Runs external-service on this machine, pointed at the real AGC frontend, with the certificates in
 # the certificate directory. The block gets its base address; the process is stopped afterwards.
-function Invoke-WithLocalExternalService([string]$AgcFqdn, [scriptblock]$Use) {
+function Invoke-WithLocalExternalService([string]$AgcFqdn, [scriptblock]$Use, [hashtable]$MoreSettings = @{}) {
     $work = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-edge-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
     $settings = @{
@@ -53,6 +54,7 @@ function Invoke-WithLocalExternalService([string]$AgcFqdn, [scriptblock]$Use) {
         'Agc__RogueClientCertificatePem' = Read-CertificateFile 'rogue-client.pem'
         'Agc__CaCertificatePem'          = Read-CertificateFile 'ca.crt'
     }
+    foreach ($name in $MoreSettings.Keys) { $settings[$name] = $MoreSettings[$name] }
     $process = $null
     try {
         Publish-ExternalService (Join-Path $work 'app')
@@ -92,13 +94,16 @@ function Get-ElementText([string]$Html, [string]$Id) {
     return [Net.WebUtility]::HtmlDecode($match.Groups[1].Value)
 }
 
-# Browses external-service in one certificate test mode and reads what it reports.
-function Invoke-TestMode([string]$ExternalService, [string]$Mode, [hashtable]$Headers = @{}) {
+# Browses external-service in one certificate test mode, through one ingress pattern, and reads what
+# it reports. AgcStatus and Failure are the target's, whichever pattern's it is.
+function Invoke-TestMode([string]$ExternalService, [string]$Mode, [hashtable]$Headers = @{}, [int]$Pattern = 1) {
+    $query = "client-certificate=$Mode"
+    if ($Pattern -ne 1) { $query = "ingress-pattern=$Pattern&$query" }
     Add-Type -AssemblyName System.Net.Http
     $client = New-Object Net.Http.HttpClient
     $client.Timeout = [TimeSpan]::FromSeconds(90)
     try {
-        $request = New-Object Net.Http.HttpRequestMessage ([Net.Http.HttpMethod]::Get), "$ExternalService/?client-certificate=$Mode"
+        $request = New-Object Net.Http.HttpRequestMessage ([Net.Http.HttpMethod]::Get), "$ExternalService/?$query"
         foreach ($name in $Headers.Keys) { [void]$request.Headers.TryAddWithoutValidation($name, [string]$Headers[$name]) }
         $response = $client.SendAsync($request).GetAwaiter().GetResult()
         $html = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
@@ -189,16 +194,24 @@ Test-Criterion 'The cluster API server is private' {
 Test-Criterion 'Nothing in the cluster has a public IP of its own' {
     $addresses = @(Invoke-AzJson @('network', 'public-ip', 'list', '-g', $outputs.nodeResourceGroup) | Where-Object { $_ })
     if ($addresses.Count -gt 0) { throw "Public IP addresses in $($outputs.nodeResourceGroup): $(($addresses | ForEach-Object { $_.name }) -join ', ')" }
-    $logs = Invoke-AksScript $ResourceGroup $cluster @'
-echo "external_services=$(kubectl get services -A -o json | jq -r '[.items[] | select(.spec.type=="LoadBalancer" or .spec.type=="NodePort" or ((.spec.externalIPs // []) | length > 0)) | .metadata.namespace + "/" + .metadata.name] | join(",")')"
+    # The one LoadBalancer there is meant to be: the Istio ingress gateway, as long as it is internal
+    # and holds only the private address it was given.
+    $logs = Invoke-AksScript $ResourceGroup $cluster (@'
+echo "external_services=$(kubectl get services -A -o json | jq -r '[.items[]
+  | select(.spec.type=="LoadBalancer" or .spec.type=="NodePort" or ((.spec.externalIPs // []) | length > 0))
+  | select((.metadata.namespace=="__NAMESPACE__" and .metadata.name=="__GATEWAY__" and .spec.type=="LoadBalancer"
+      and .metadata.annotations["service.beta.kubernetes.io/azure-load-balancer-internal"]=="true"
+      and ((.spec.externalIPs // []) | length == 0)
+      and ([.status.loadBalancer.ingress[]?.ip] == ["__ADDRESS__"])) | not)
+  | .metadata.namespace + "/" + .metadata.name] | join(",")')"
 echo "node_external_ips=$(kubectl get nodes -o json | jq -r '[.items[].status.addresses[] | select(.type=="ExternalIP") | .address] | join(",")')"
 echo "nodes=$(kubectl get nodes -o name | wc -l)"
-'@
+'@ -creplace '__NAMESPACE__', (Get-ChartValue 'ingressNamespace') -creplace '__GATEWAY__', (Get-ChartValue 'ingressGateway') -creplace '__ADDRESS__', $outputs.ingressPrivateIp)
     $services = Get-ProbeValue $logs 'external_services'
     $nodeIps = Get-ProbeValue $logs 'node_external_ips'
     if ($services) { throw "Services exposed beyond the cluster network: $services" }
     if ($nodeIps) { throw "Nodes with external IP addresses: $nodeIps" }
-    "No public IP in $($outputs.nodeResourceGroup), no LoadBalancer or NodePort service, $((Get-ProbeValue $logs 'nodes').Trim()) nodes without external IPs"
+    "No public IP in $($outputs.nodeResourceGroup), no LoadBalancer or NodePort service but the internal ingress gateway at $($outputs.ingressPrivateIp), $((Get-ProbeValue $logs 'nodes').Trim()) nodes without external IPs"
 }
 
 Write-Step 'container-service in the mesh'
@@ -426,6 +439,9 @@ Test-Criterion 'A request from this machine straight to AGC with a valid client 
     if ($result.Outcome -ne 'unreachable') { throw (Format-Result $result) }
     "TCP connect to $agc ($address) port 443 unanswered after 20 s; $(Format-Result $result)"
 }
+
+# Checks of their own for ingress pattern 2; they use what the checks above have found.
+. (Join-Path $PSScriptRoot 'verify-pattern-2.ps1')
 
 Write-Step 'Result'
 # Said here, so that a run without failures is not read as all five done criteria met.

@@ -45,7 +45,10 @@ internal static class IngressPatterns
         IngressPattern.Agc =>
             "The pod sees AGC's mesh identity, not external-service's client certificate. "
             + "That certificate is verified by AGC and terminates there.",
-        IngressPattern.ApplicationGateway => BehindApplicationGateway,
+        IngressPattern.ApplicationGateway =>
+            BehindApplicationGateway
+            + " Application Gateway presents no client certificate to the Istio ingress gateway, which "
+            + "admits it by its source address.",
         IngressPattern.ApiManagement =>
             BehindApplicationGateway
             + " API Management presents a client certificate of its own to the Istio ingress gateway.",

@@ -19,6 +19,19 @@ param albNamespace string
 @description('The made-up name AGC\'s server certificate carries; external-service sends it as SNI and Host.')
 param agcHostname string
 
+@description('The made-up name the certificate of Application Gateway\'s listener for pattern 2 carries.')
+param pattern2Hostname string
+
+@description('The made-up name the Istio ingress gateway\'s certificate for pattern 2 carries.')
+param pattern2IngressHostname string
+
+@description('Pattern 2\'s listener certificate with its key and chain, as a base64 PFX.')
+@secure()
+param pattern2CertificatePfx string
+
+@secure()
+param pattern2CertificatePassword string
+
 @description('Public IPv4 address that alone may browse to external-service. Empty leaves it open.')
 param operatorIpAddress string = ''
 
@@ -64,6 +77,15 @@ module agcNsg 'modules/agc-nsg.bicep' = {
   }
 }
 
+module appGatewayNsg 'modules/app-gateway-nsg.bicep' = {
+  name: 'app-gateway-nsg'
+  params: {
+    location: location
+    namePrefix: namePrefix
+    allowedSourceAddresses: externalService.outputs.possibleOutboundAddresses
+  }
+}
+
 module keyVault 'modules/key-vault.bicep' = {
   name: 'key-vault'
   params: {
@@ -83,6 +105,7 @@ module network 'modules/network.bicep' = {
     location: location
     namePrefix: namePrefix
     agcSubnetNsgId: agcNsg.outputs.nsgId
+    appGatewaySubnetNsgId: appGatewayNsg.outputs.nsgId
   }
 }
 
@@ -95,6 +118,7 @@ module aks 'modules/aks.bicep' = {
     nodeResourceGroupName: nodeResourceGroupName
     vnetName: network.outputs.vnetName
     nodeSubnetName: network.outputs.nodeSubnetName
+    ingressSubnetName: network.outputs.ingressSubnetName
     tags: tags
   }
 }
@@ -121,12 +145,30 @@ module agc 'modules/agc.bicep' = {
   }
 }
 
+module appGateway 'modules/app-gateway.bicep' = {
+  name: 'app-gateway'
+  params: {
+    location: location
+    namePrefix: namePrefix
+    vnetName: network.outputs.vnetName
+    subnetName: network.outputs.appGatewaySubnetName
+    pattern2Hostname: pattern2Hostname
+    pattern2IngressHostname: pattern2IngressHostname
+    ingressPrivateIpAddress: network.outputs.ingressPrivateIpAddress
+    pattern2CertificatePfx: pattern2CertificatePfx
+    pattern2CertificatePassword: pattern2CertificatePassword
+    caCertificatePem: caCertificatePem
+  }
+}
+
 module externalServiceSettings 'modules/external-service-settings.bicep' = {
   name: 'external-service-settings'
   params: {
     appName: externalService.outputs.name
     agcAddress: 'https://${agc.outputs.frontendFqdn}'
     agcHostname: agcHostname
+    pattern2Address: 'https://${appGateway.outputs.publicIpAddress}'
+    pattern2Hostname: pattern2Hostname
     clientCertificateUri: keyVault.outputs.clientCertificateUri
     rogueClientCertificateUri: keyVault.outputs.rogueClientCertificateUri
     caCertificateUri: keyVault.outputs.caCertificateUri
@@ -143,6 +185,12 @@ output agcId string = agc.outputs.agcId
 output agcFrontendName string = agc.outputs.frontendName
 output agcFrontendFqdn string = agc.outputs.frontendFqdn
 output albIdentityClientId string = agc.outputs.albIdentityClientId
+output appGatewayName string = appGateway.outputs.name
+output appGatewayPublicIp string = appGateway.outputs.publicIpAddress
+output appGatewaySubnetName string = network.outputs.appGatewaySubnetName
+output appGatewaySubnetPrefix string = network.outputs.appGatewaySubnetPrefix
+output ingressSubnetName string = network.outputs.ingressSubnetName
+output ingressPrivateIp string = network.outputs.ingressPrivateIpAddress
 output externalServiceName string = externalService.outputs.name
 output externalServiceUrl string = externalService.outputs.url
 output keyVaultName string = keyVault.outputs.name

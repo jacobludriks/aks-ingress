@@ -1,0 +1,70 @@
+# Publishes container-service through the AKS Istio add-on's internal ingress gateway, behind
+# Application Gateway (ingress pattern 2). The gateway terminates TLS and connects to the pod's sidecar
+# over mesh mTLS. Application Gateway cannot present a client certificate to a backend, so this entry
+# asks for none and the AuthorizationPolicy admits it by source address. Pattern 1 does not come this way.
+# The TLS Secret referenced here is created by scripts/deploy.ps1, not by this chart.
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: ingress
+  namespace: {{ .Values.namespace }}
+spec:
+  selector:
+    istio: {{ .Values.ingressGateway }}
+  servers:
+    # One entry per pattern, told apart by SNI.
+    - port:
+        number: 443
+        name: https-pattern-2
+        protocol: HTTPS
+      hosts:
+        - {{ required "pattern2.ingressHostname is required" .Values.pattern2.ingressHostname | quote }}
+      tls:
+        mode: SIMPLE
+        credentialName: ingress-pattern-2-tls
+        minProtocolVersion: TLSV1_2
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: pattern-2
+  namespace: {{ .Values.namespace }}
+spec:
+  hosts:
+    - {{ .Values.pattern2.ingressHostname | quote }}
+  gateways:
+    - ingress
+  http:
+    # container-service labels the route by this header. "set" replaces whatever the caller sent.
+    - headers:
+        request:
+          set:
+            X-Ingress-Pattern: "2"
+      route:
+        - destination:
+            host: container-service.{{ .Values.namespace }}.svc.cluster.local
+            port:
+              number: {{ .Values.port }}
+---
+# Everything the ingress gateway does not allow here, it refuses. ipBlocks is the address the
+# connection comes from, which is the caller's only while the gateway's Service has
+# externalTrafficPolicy Local (scripts/deploy.ps1 sets it).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: container-service-callers
+  namespace: {{ .Values.ingressNamespace }}
+spec:
+  selector:
+    matchLabels:
+      istio: {{ .Values.ingressGateway }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            ipBlocks:
+              - {{ required "pattern2.callerCidr is required" .Values.pattern2.callerCidr | quote }}
+      when:
+        - key: connection.sni
+          values:
+            - {{ .Values.pattern2.ingressHostname | quote }}
