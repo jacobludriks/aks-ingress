@@ -5,9 +5,6 @@
 
 Write-Step 'Ingress pattern 3: Application Gateway, then API Management'
 
-# Set once the valid certificate has got through pattern 3.
-$script:Pattern3Succeeded = $false
-$script:Pattern3Page = $null
 $apimId = "/subscriptions/$($script:SubscriptionId)/resourceGroups/$ResourceGroup/providers/Microsoft.ApiManagement/service/$($outputs.apimName)"
 
 Test-Criterion 'API Management is Standard v2 with one unit, reached by a private endpoint, closed to public network access and integrated with the VNet' {
@@ -24,9 +21,9 @@ Test-Criterion 'API Management is Standard v2 with one unit, reached by a privat
     "$($outputs.apimName): StandardV2, 1 unit; public network access Disabled; one approved private endpoint connection; outbound through subnet $($outputs.apimIntegrationSubnetName)"
 }
 
-# Read from what is deployed, not from the template: anything added by hand fails it too.
+# Read from what is deployed, not from the template: an API, an operation, a product membership or a
+# policy element added by hand fails it too.
 Test-Criterion 'API Management only routes: no subscription key, token validation, rate limiting or caching, and it authenticates to the ingress gateway' {
-    $preview = '2025-03-01-preview'
     $list = { param($path) @((Get-ArmResource "$apimId/$path").value | ForEach-Object { $_ }) }
     # Throws on any policy element that does something beyond routing.
     $judge = {
@@ -44,7 +41,12 @@ Test-Criterion 'API Management only routes: no subscription key, token validatio
         if ($others.Count -gt 0) { throw "The service-wide policy also has: $($others -join ', ').`n$($policy.properties.value)" }
     }
     $apis = @(& $list 'apis')
-    foreach ($name in 'container-service', 'control-untrusted-ca') {
+    # The two infra/api-management-api.bicep creates: the route, and the control that must always fail.
+    # A service that deploy.ps1 made has no other, so any other fails this, whatever its policies say.
+    $expected = 'container-service', 'control-untrusted-ca'
+    $unexpected = @($apis | Where-Object { $expected -notcontains $_.name } | ForEach-Object { $_.name })
+    if ($unexpected.Count -gt 0) { throw "The service has APIs that deploy.ps1 does not create: $($unexpected -join ', ')" }
+    foreach ($name in $expected) {
         $api = @($apis | Where-Object { $_.name -eq $name })
         if ($api.Count -ne 1) { throw "There is no API '$name'." }
         if ($api[0].properties.subscriptionRequired) { throw "API '$name' requires a subscription key." }
@@ -57,7 +59,7 @@ Test-Criterion 'API Management only routes: no subscription key, token validatio
         if ($products.Count -gt 0) { throw "API '$name' belongs to products: $(($products | ForEach-Object { $_.name }) -join ', ')" }
     }
     $ca = Get-CertificateThumbprint 'ca.crt'
-    $backend = (Get-ArmResource "$apimId/backends/ingress" $preview).properties
+    $backend = (Get-ArmResource "$apimId/backends/ingress" $script:ApimBackendApiVersion).properties
     if ($backend.url -ne "https://$($script:PocPattern3IngressHostname)") { throw "The backend's URL is '$($backend.url)'." }
     if (-not $backend.tls.validateCertificateChain -or -not $backend.tls.validateCertificateName) { throw 'The backend does not validate both the chain and the name.' }
     $accepted = @($backend.tls.serverX509Names | Where-Object { $_ })
@@ -65,9 +67,7 @@ Test-Criterion 'API Management only routes: no subscription key, token validatio
         throw "The backend does not accept exactly $($script:PocPattern3IngressHostname) issued by the private CA ($ca)."
     }
     if (@($backend.credentials.certificateIds | Where-Object { $_ }).Count -ne 1) { throw 'The backend presents no client certificate.' }
-    $extra = @($apis | Where-Object { 'container-service', 'control-untrusted-ca' -notcontains $_.name } | ForEach-Object { $_.name })
-    $note = if ($extra.Count -gt 0) { "; other APIs on the service: $($extra -join ', ')" } else { '' }
-    "APIs without subscription keys or products, policies that only set the backend; backend $($backend.url) validates name and chain against issuer $ca and presents a client certificate$note"
+    "APIs without subscription keys or products, policies that only set the backend; backend $($backend.url) validates name and chain against issuer $ca and presents a client certificate"
 }
 
 # The same URL the private path uses, asked from outside the VNet. The call from inside it, below, is
@@ -98,7 +98,7 @@ Test-Criterion "API Management is reached privately, validates the ingress gatew
 
 Test-Criterion 'Application Gateway sends pattern 3 to API Management and finds it healthy' {
     $id = "/subscriptions/$($script:SubscriptionId)/resourceGroups/$ResourceGroup/providers/Microsoft.Network/applicationGateways/$($outputs.appGatewayName)"
-    $gateway = (Get-ArmResource $id '2025-03-01').properties
+    $gateway = (Get-ArmResource $id $script:AppGatewayApiVersion).properties
     $settings = @($gateway.backendHttpSettingsCollection | Where-Object { $_.name -eq 'pattern-3' })
     if ($settings.Count -ne 1 -or $settings[0].properties.hostName -ne $outputs.apimGatewayHost) { throw "There are no backend settings for pattern 3 that send $($outputs.apimGatewayHost)." }
     $servers = @(Get-AppGatewayBackendHealth $ResourceGroup $outputs.appGatewayName 'pattern-3')
@@ -119,10 +119,7 @@ Test-Criterion "The ingress gateway refuses pattern 3 without API Management's c
     $attach = @{}
     foreach ($file in $files) { $attach[$file] = Join-Path $script:CertificateDirectory $file }
     $logs = Invoke-AksScript $ResourceGroup $cluster (@'
-trap 'kubectl delete namespace __OUTSIDE__ --ignore-not-found --wait=false >/dev/null' EXIT
-kubectl create namespace __OUTSIDE__ >/dev/null
-kubectl run probe -n __OUTSIDE__ --image=__IMAGE__ --restart=Never --command -- sleep 300 >/dev/null
-kubectl wait pod/probe -n __OUTSIDE__ --for=condition=Ready --timeout=90s >/dev/null
+__PROBE_POD__
 for file in ca.crt client.pem rogue-client.pem apim-client.pem; do
   kubectl exec -i probe -n __OUTSIDE__ -- sh -c "cat > /tmp/$file" < $file
 done
@@ -140,7 +137,7 @@ ask none
 ask edge --cert /tmp/client.pem
 ask rogue --cert /tmp/rogue-client.pem
 ask apim --cert /tmp/apim-client.pem
-'@ -creplace '__OUTSIDE__', "probe-ingress3-$suffix" -creplace '__IMAGE__', $probeImage -creplace '__HOST__', $script:PocPattern3IngressHostname -creplace '__ADDRESS__', $outputs.ingressPrivateIp) `
+'@ -creplace '__PROBE_POD__', (Get-OutsideProbeSetup "probe-ingress3-$suffix" 300 90) -creplace '__OUTSIDE__', "probe-ingress3-$suffix" -creplace '__HOST__', $script:PocPattern3IngressHostname -creplace '__ADDRESS__', $outputs.ingressPrivateIp) `
         -Attach $attach
     $lines = foreach ($case in @(
             @{ Key = 'none'; With = 'no client certificate' }
@@ -162,44 +159,16 @@ ask apim --cert /tmp/apim-client.pem
 }
 
 # The detail lists every header the pod received: the record of what this route really sends.
-Test-Criterion 'Pattern 3: a request through external-service succeeds and shows the full client chain' {
-    if (-not $script:WebApp) { throw 'external-service was not found.' }
-    $operator = $OperatorIpAddress
-    if (-not $operator) { $operator = ([string](Invoke-RestMethod 'https://api.ipify.org' -TimeoutSec 30)).Trim() }
-    $result = Invoke-TestMode $outputs.externalServiceUrl 'valid' @{ 'X-Forwarded-For' = '192.0.2.1'; 'True-Client-IP' = '192.0.2.2'; 'X-Ingress-Pattern' = '2' } 3
-    if ($result.Outcome -ne 'http' -or $result.OriginStatus -ne '200') { throw (Format-Result $result) }
-    $pod = Get-ElementText $result.Received 'pod-name'
-    if (-not $pod -or ($script:PodName -and $pod -ne $script:PodName)) { throw "The page names pod '$pod', expected '$($script:PodName)'." }
-    $script:Pattern3Succeeded = $true
-    $script:Pattern3Page = $result.Received
-
-    $hops = @(Get-Hops $result.Received)
-    $route = ($hops | ForEach-Object { "$($_.Address)  $($_.Label)" }) -join "`n      "
-    $headers = (Get-ReceivedHeaderLines $result.Received) -join "`n      "
-    $seen = "Hops:`n      $route`n      Headers received:`n      $headers"
-    if ($hops.Count -ne 6) { throw "Expected six hops (supplied by the browser, end user, external-service, Application Gateway twice, API Management). $seen" }
+Test-ApplicationGatewayChain -Pattern 3 -ClaimedPattern 2 -Through 'Application Gateway and API Management' `
+    -HopCount 6 -HopNames 'six hops (supplied by the browser, end user, external-service, Application Gateway twice, API Management)' `
+    -MayCarryPort 0, 1, 2, 3, 4, 5 -JudgeFurtherHops {
     # Which of the proxies append the port is part of what is to be observed.
-    $addresses = @($hops | ForEach-Object { $_.Address -replace '^([\d.]+):\d+$', '$1' })
-    if ($addresses[0] -ne '192.0.2.1' -or $hops[0].Label -notmatch '^Untrusted') { throw "The address the browser supplied is not shown as untrusted. $seen" }
-    if ($addresses[1] -ne $operator -or $hops[1].Label -notmatch '^End user') { throw "Expected this machine ($operator) as the end user. $seen" }
-    if ((Get-OutboundAddresses $script:WebApp) -notcontains $addresses[2] -or $hops[2].Label -notmatch '^external-service outbound .*Application Gateway') { throw "The third hop is not an outbound address of external-service. $seen" }
+    param($hops, $addresses, $seen)
     if (-not (Test-InRange $addresses[3] $outputs.appGatewaySubnetPrefix) -or $hops[3].Label -notmatch '^Application Gateway address \(appended by API Management\)') { throw "The fourth hop is not an address in Application Gateway's subnet $($outputs.appGatewaySubnetPrefix). $seen" }
     if ($addresses[4] -ne $addresses[3] -or $hops[4].Label -notmatch '^Application Gateway address .*second time') { throw "The fifth hop does not repeat Application Gateway's address. $seen" }
     if (-not (Test-InRange $addresses[5] $outputs.apimIntegrationSubnetPrefix) -or $hops[5].Label -notmatch '^API Management address') { throw "The rightmost hop is not an address in API Management's subnet $($outputs.apimIntegrationSubnetPrefix). $seen" }
-    $pattern = Get-ElementText $result.Received 'ingress-pattern'
-    if ($pattern -notmatch '^Pattern 3:') { throw "The page names '$pattern', expected pattern 3." }
-    $trueClient = Get-ElementText $result.Received 'true-client-ip'
-    if ($trueClient -ne $operator) { throw "True-Client-IP is '$trueClient', expected '$operator'." }
-    "HTTP 200 through Application Gateway and API Management, served by pod $pod. $seen"
 }
 
-Test-Criterion "Pattern 3: the pod sees the ingress gateway's mesh identity in X-Forwarded-Client-Cert" {
-    if (-not $script:Pattern3Succeeded) { throw 'No page, because the valid call failed.' }
-    if (-not $script:IngressServiceAccount) { throw "The ingress gateway's service account is not known, because its check failed." }
-    $identity = "spiffe://cluster.local/ns/$ingressNamespace/sa/$($script:IngressServiceAccount)"
-    $header = Get-ElementText $script:Pattern3Page 'x-forwarded-client-cert'
-    if ($header -notmatch [regex]::Escape("URI=$identity") + '(;|,|$)') { throw "Expected URI=$identity, got: $header" }
-    $header
-}
+Test-IngressMeshIdentity 3
 
-Test-ApplicationGatewayRefusals 3 $script:PocPattern3Hostname $script:Pattern3Succeeded
+Test-ApplicationGatewayRefusals 3 $script:PocPattern3Hostname $script:PatternPages.ContainsKey(3)

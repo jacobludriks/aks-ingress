@@ -35,9 +35,9 @@ function Get-RuleValues($Rule, [string[]]$Names) {
 
 Write-Step 'Ingress pattern 2: Application Gateway'
 
-# Set once the valid certificate has got through pattern 2.
-$script:Pattern2Succeeded = $false
-$script:Pattern2Page = $null
+# By pattern number, the page that came back once the valid certificate had got through. Used for
+# pattern 3 too.
+$script:PatternPages = @{}
 $script:IngressServiceAccount = $null
 $ingressNamespace = Get-ChartValue 'ingressNamespace'
 $ingressGateway = Get-ChartValue 'ingressGateway'
@@ -45,7 +45,7 @@ $ingressGateway = Get-ChartValue 'ingressGateway'
 Test-Criterion 'Application Gateway is Standard_v2 without WAF, autoscales from 2 and requires a client certificate on its public frontend' {
     $id = "/subscriptions/$($script:SubscriptionId)/resourceGroups/$ResourceGroup/providers/Microsoft.Network/applicationGateways/$($outputs.appGatewayName)"
     # Through ARM directly: verifyClientAuthMode needs this API version or later.
-    $gateway = (Invoke-AzJson @('rest', '--method', 'get', '--url', "https://management.azure.com$($id)?api-version=2025-03-01")).properties
+    $gateway = (Invoke-AzJson @('rest', '--method', 'get', '--url', "https://management.azure.com$($id)?api-version=$($script:AppGatewayApiVersion)")).properties
     if ($gateway.sku.tier -ne 'Standard_v2') { throw "The tier is '$($gateway.sku.tier)'." }
     if ($gateway.PSObject.Properties['firewallPolicy'] -and $gateway.firewallPolicy) { throw 'A web application firewall policy is attached.' }
     $minimum = $gateway.autoscaleConfiguration.minCapacity
@@ -149,17 +149,14 @@ Test-Criterion 'Application Gateway finds the ingress gateway healthy over TLS v
 # gateway. The 403 comes after TLS, which curl completes only if the certificate checks out.
 Test-Criterion "The ingress gateway refuses pattern 2 to a caller outside Application Gateway's subnet" {
     $logs = Invoke-AksScript $ResourceGroup $cluster (@'
-trap 'kubectl delete namespace __OUTSIDE__ --ignore-not-found --wait=false >/dev/null' EXIT
-kubectl create namespace __OUTSIDE__ >/dev/null
-kubectl run probe -n __OUTSIDE__ --image=__IMAGE__ --restart=Never --command -- sleep 300 >/dev/null
-kubectl wait pod/probe -n __OUTSIDE__ --for=condition=Ready --timeout=120s >/dev/null
+__PROBE_POD__
 kubectl exec -i probe -n __OUTSIDE__ -- sh -c 'cat > /tmp/ca.crt' < ca.crt
 code=0
 status=$(kubectl exec probe -n __OUTSIDE__ -- curl -sS -m 15 --cacert /tmp/ca.crt --resolve __HOST__:443:__ADDRESS__ -o /tmp/body -w '%{http_code}' https://__HOST__/) || code=$?
 echo "curl_exit=$code"
 echo "http_code=$status"
 echo "body=$(kubectl exec probe -n __OUTSIDE__ -- sh -c 'cat /tmp/body 2>/dev/null' | tr '\r\n' '  ' | cut -c1-200)"
-'@ -creplace '__OUTSIDE__', "probe-ingress-$suffix" -creplace '__IMAGE__', $probeImage -creplace '__HOST__', $script:PocPattern2IngressHostname -creplace '__ADDRESS__', $outputs.ingressPrivateIp) `
+'@ -creplace '__PROBE_POD__', (Get-OutsideProbeSetup "probe-ingress-$suffix" 300 120) -creplace '__OUTSIDE__', "probe-ingress-$suffix" -creplace '__HOST__', $script:PocPattern2IngressHostname -creplace '__ADDRESS__', $outputs.ingressPrivateIp) `
         -Attach @{ 'ca.crt' = (Join-Path $script:CertificateDirectory 'ca.crt') }
     $exit = Get-ProbeValue $logs 'curl_exit'
     $status = Get-ProbeValue $logs 'http_code'
@@ -170,44 +167,65 @@ echo "body=$(kubectl exec probe -n __OUTSIDE__ -- sh -c 'cat /tmp/body 2>/dev/nu
     "TLS to $($script:PocPattern2IngressHostname) at $($outputs.ingressPrivateIp) verified against the private CA, then HTTP 403 $body"
 }
 
-# The detail lists every header the pod received: the record of what this route really sends.
-Test-Criterion 'Pattern 2: a request through external-service succeeds and shows the full client chain' {
-    if (-not $script:WebApp) { throw 'external-service was not found.' }
-    $operator = $OperatorIpAddress
-    if (-not $operator) { $operator = ([string](Invoke-RestMethod 'https://api.ipify.org' -TimeoutSec 30)).Trim() }
-    $result = Invoke-TestMode $outputs.externalServiceUrl 'valid' @{ 'X-Forwarded-For' = '192.0.2.1'; 'True-Client-IP' = '192.0.2.2'; 'X-Ingress-Pattern' = '3' } 2
-    if ($result.Outcome -ne 'http' -or $result.OriginStatus -ne '200') { throw (Format-Result $result) }
-    $pod = Get-ElementText $result.Received 'pod-name'
-    if (-not $pod -or ($script:PodName -and $pod -ne $script:PodName)) { throw "The page names pod '$pod', expected '$($script:PodName)'." }
-    $script:Pattern2Succeeded = $true
-    $script:Pattern2Page = $result.Received
+# The full client chain through one of Application Gateway's patterns. Used for pattern 3 too. The
+# browser passes documentation addresses off as part of the route and claims to have come through the
+# claimed pattern, which would change the hop labels. Every such chain starts with that untrusted
+# address, the end user and external-service's outbound address; the block judges the hops after them,
+# given all hops, their addresses as compared and the text to quote. A port is dropped from an address
+# before it is compared only at the positions named. The detail lists every header the pod received:
+# the record of what the route really sends.
+function Test-ApplicationGatewayChain([int]$Pattern, [int]$ClaimedPattern, [string]$Through, [int]$HopCount, [string]$HopNames,
+    [int[]]$MayCarryPort, [scriptblock]$JudgeFurtherHops) {
+    Test-Criterion "Pattern $($Pattern): a request through external-service succeeds and shows the full client chain" {
+        if (-not $script:WebApp) { throw 'external-service was not found.' }
+        $operator = Get-OperatorIpAddress $OperatorIpAddress
+        $result = Invoke-TestMode $outputs.externalServiceUrl 'valid' @{ 'X-Forwarded-For' = '192.0.2.1'; 'True-Client-IP' = '192.0.2.2'; 'X-Ingress-Pattern' = "$ClaimedPattern" } $Pattern
+        if ($result.Outcome -ne 'http' -or $result.OriginStatus -ne '200') { throw (Format-Result $result) }
+        $pod = Get-ElementText $result.Received 'pod-name'
+        if (-not $pod -or ($script:PodName -and $pod -ne $script:PodName)) { throw "The page names pod '$pod', expected '$($script:PodName)'." }
+        $script:PatternPages[$Pattern] = $result.Received
 
-    $hops = @(Get-Hops $result.Received)
-    $route = ($hops | ForEach-Object { "$($_.Address)  $($_.Label)" }) -join "`n      "
-    $headers = (Get-ReceivedHeaderLines $result.Received) -join "`n      "
-    $seen = "Hops:`n      $route`n      Headers received:`n      $headers"
-    if ($hops.Count -ne 4) { throw "Expected four hops (supplied by the browser, end user, external-service, Application Gateway). $seen" }
-    if ($hops[0].Address -ne '192.0.2.1' -or $hops[0].Label -notmatch '^Untrusted') { throw "The address the browser supplied is not shown as untrusted. $seen" }
-    if ($hops[1].Address -ne $operator -or $hops[1].Label -notmatch '^End user') { throw "Expected this machine ($operator) as the end user. $seen" }
-    # Application Gateway is documented to append the port too.
-    $outbound = $hops[2].Address -replace ':\d+$', ''
-    if ((Get-OutboundAddresses $script:WebApp) -notcontains $outbound -or $hops[2].Label -notmatch '^external-service outbound .*Application Gateway') { throw "The third hop is not an outbound address of external-service. $seen" }
-    if (-not (Test-InRange $hops[3].Address $outputs.appGatewaySubnetPrefix) -or $hops[3].Label -notmatch '^Application Gateway address') { throw "The rightmost hop is not an address in Application Gateway's subnet $($outputs.appGatewaySubnetPrefix). $seen" }
-    $pattern = Get-ElementText $result.Received 'ingress-pattern'
-    if ($pattern -notmatch '^Pattern 2:') { throw "The page names '$pattern', expected pattern 2." }
-    $trueClient = Get-ElementText $result.Received 'true-client-ip'
-    if ($trueClient -ne $operator) { throw "True-Client-IP is '$trueClient', expected '$operator'." }
-    "HTTP 200 through Application Gateway, served by pod $pod. $seen"
+        $hops = @(Get-Hops $result.Received)
+        $route = ($hops | ForEach-Object { "$($_.Address)  $($_.Label)" }) -join "`n      "
+        $headers = (Get-ReceivedHeaderLines $result.Received) -join "`n      "
+        $seen = "Hops:`n      $route`n      Headers received:`n      $headers"
+        if ($hops.Count -ne $HopCount) { throw "Expected $HopNames. $seen" }
+        $addresses = @(for ($i = 0; $i -lt $hops.Count; $i++) {
+                if ($MayCarryPort -contains $i) { $hops[$i].Address -replace '^([\d.]+):\d+$', '$1' } else { $hops[$i].Address }
+            })
+        if ($addresses[0] -ne '192.0.2.1' -or $hops[0].Label -notmatch '^Untrusted') { throw "The address the browser supplied is not shown as untrusted. $seen" }
+        if ($addresses[1] -ne $operator -or $hops[1].Label -notmatch '^End user') { throw "Expected this machine ($operator) as the end user. $seen" }
+        if ((Get-OutboundAddresses $script:WebApp) -notcontains $addresses[2] -or $hops[2].Label -notmatch '^external-service outbound .*Application Gateway') { throw "The third hop is not an outbound address of external-service. $seen" }
+        & $JudgeFurtherHops $hops $addresses $seen
+        $named = Get-ElementText $result.Received 'ingress-pattern'
+        if ($named -notmatch "^Pattern $($Pattern):") { throw "The page names '$named', expected pattern $Pattern." }
+        $trueClient = Get-ElementText $result.Received 'true-client-ip'
+        if ($trueClient -ne $operator) { throw "True-Client-IP is '$trueClient', expected '$operator'." }
+        "HTTP 200 through $Through, served by pod $pod. $seen"
+    }
 }
 
-Test-Criterion "Pattern 2: the pod sees the ingress gateway's mesh identity in X-Forwarded-Client-Cert" {
-    if (-not $script:Pattern2Succeeded) { throw 'No page, because the valid call failed.' }
-    if (-not $script:IngressServiceAccount) { throw "The ingress gateway's service account is not known, because its check failed." }
-    $identity = "spiffe://cluster.local/ns/$ingressNamespace/sa/$($script:IngressServiceAccount)"
-    $header = Get-ElementText $script:Pattern2Page 'x-forwarded-client-cert'
-    if ($header -notmatch [regex]::Escape("URI=$identity") + '(;|,|$)') { throw "Expected URI=$identity, got: $header" }
-    $header
+# Behind the Istio ingress gateway the pod's caller is that gateway. Used for pattern 3 too.
+function Test-IngressMeshIdentity([int]$Pattern) {
+    Test-Criterion "Pattern $($Pattern): the pod sees the ingress gateway's mesh identity in X-Forwarded-Client-Cert" {
+        if (-not $script:PatternPages.ContainsKey($Pattern)) { throw 'No page, because the valid call failed.' }
+        if (-not $script:IngressServiceAccount) { throw "The ingress gateway's service account is not known, because its check failed." }
+        $identity = "spiffe://cluster.local/ns/$ingressNamespace/sa/$($script:IngressServiceAccount)"
+        $header = Get-ElementText $script:PatternPages[$Pattern] 'x-forwarded-client-cert'
+        if ($header -notmatch [regex]::Escape("URI=$identity") + '(;|,|$)') { throw "Expected URI=$identity, got: $header" }
+        $header
+    }
 }
+
+# Application Gateway is documented to append the port to the address it appends.
+Test-ApplicationGatewayChain -Pattern 2 -ClaimedPattern 3 -Through 'Application Gateway' `
+    -HopCount 4 -HopNames 'four hops (supplied by the browser, end user, external-service, Application Gateway)' `
+    -MayCarryPort 2 -JudgeFurtherHops {
+    param($hops, $addresses, $seen)
+    if (-not (Test-InRange $addresses[3] $outputs.appGatewaySubnetPrefix) -or $hops[3].Label -notmatch '^Application Gateway address') { throw "The rightmost hop is not an address in Application Gateway's subnet $($outputs.appGatewaySubnetPrefix). $seen" }
+}
+
+Test-IngressMeshIdentity 2
 
 # Who Application Gateway turns away from a pattern it fronts. Used for pattern 3 too.
 function Test-ApplicationGatewayRefusals([int]$Pattern, [string]$Hostname, [bool]$Succeeded) {
@@ -244,4 +262,4 @@ function Test-ApplicationGatewayRefusals([int]$Pattern, [string]$Hostname, [bool
     }
 }
 
-Test-ApplicationGatewayRefusals 2 $script:PocPattern2Hostname $script:Pattern2Succeeded
+Test-ApplicationGatewayRefusals 2 $script:PocPattern2Hostname $script:PatternPages.ContainsKey(2)

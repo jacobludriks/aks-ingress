@@ -170,8 +170,7 @@ $cluster = $outputs.aksName
 $namespace = Get-ChartValue 'namespace'
 $port = Get-ChartValue 'port'
 $service = "container-service.$namespace.svc.cluster.local:$port"
-# From mcr.microsoft.com, so the probes do not depend on Docker Hub; it includes curl.
-$probeImage = 'mcr.microsoft.com/azurelinux/base/core:3.0'
+$probeImage = $script:ProbeImage
 $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $script:PodIp = $null
 $script:PodName = $null
@@ -372,8 +371,7 @@ Test-Criterion "The NSG on the AGC subnet admits HTTPS only from external-servic
 
 Test-Criterion 'A request through external-service succeeds and shows the full client chain' {
     if (-not $script:WebApp) { throw 'external-service was not found.' }
-    $operator = $OperatorIpAddress
-    if (-not $operator) { $operator = ([string](Invoke-RestMethod 'https://api.ipify.org' -TimeoutSec 30)).Trim() }
+    $operator = Get-OperatorIpAddress $OperatorIpAddress
     # Documentation addresses that the browser tries to pass off as part of the route, and a claim to
     # have come through another ingress pattern, which would change the hop labels.
     $result = Invoke-TestMode $outputs.externalServiceUrl 'valid' @{ 'X-Forwarded-For' = '192.0.2.1'; 'True-Client-IP' = '192.0.2.2'; 'X-Ingress-Pattern' = '3' }
