@@ -19,7 +19,7 @@ internal static class ConnectionPage
         var html = new StringBuilder();
         html.Append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>container-service</title></head><body>");
         html.Append("<h1>Client connection as seen by container-service</h1><dl>");
-        Fact(html, "ingress-pattern", "Ingress pattern", IngressPatterns.NameOf(pattern));
+        Fact(html, "ingress-pattern", "Ingress pattern", IngressPatterns.FactsOf(pattern).Name);
         Fact(html, "pod-name", "Served by pod", podName);
         Fact(html, "tcp-peer", "TCP peer address", peer.ToString());
         Header(html, headers, "True-Client-IP");
@@ -28,7 +28,7 @@ internal static class ConnectionPage
         Header(html, headers, "X-Forwarded-Client-Cert");
         html.Append("</dl>");
         html.Append("<p id=\"identity-note\">");
-        html.Append(Encode(IngressPatterns.IdentityNote(pattern)));
+        html.Append(Encode(IngressPatterns.FactsOf(pattern).IdentityNote));
         html.Append("</p>");
 
         html.Append("<h2>Route according to X-Forwarded-For</h2>");

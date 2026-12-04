@@ -23,14 +23,25 @@ internal sealed record OriginTargets(
     X509Certificate2 CaCertificate,
     TimeSpan Timeout)
 {
+    /// <summary>The section of pattern 1's address and hostname.</summary>
+    private const string Pattern1Section = "Agc";
+
     /// <summary>
-    /// Pattern 1 and the certificates are in the <c>Agc</c> section. Every other pattern has an optional
-    /// section of its own, such as <c>Pattern2</c>, holding only its address and hostname.
+    /// The section of the certificates and the timeout, which serve every origin gateway. It is pattern
+    /// 1's section only because deployments have set them there since that was the one pattern.
+    /// </summary>
+    private const string SharedSection = Pattern1Section;
+
+    /// <summary>
+    /// Pattern 1's target is required. Every other pattern has an optional section of its own, such as
+    /// <c>Pattern2</c>, holding only its address and hostname.
     /// </summary>
     public static OriginTargets From(IConfiguration configuration)
     {
-        var agc = configuration.GetSection("Agc");
-        var targets = new Dictionary<IngressPattern, OriginTarget> { [IngressPattern.Agc] = Target(agc) };
+        var targets = new Dictionary<IngressPattern, OriginTarget>
+        {
+            [IngressPattern.Agc] = Target(configuration.GetSection(Pattern1Section)),
+        };
         foreach (var pattern in new[] { IngressPattern.ApplicationGateway, IngressPattern.ApiManagement })
         {
             var section = configuration.GetSection($"Pattern{(int)pattern}");
@@ -40,12 +51,13 @@ internal sealed record OriginTargets(
             }
         }
 
+        var shared = configuration.GetSection(SharedSection);
         return new OriginTargets(
             targets,
-            LoadWithKey(Required(agc, "ClientCertificatePem")),
-            LoadWithKey(Required(agc, "RogueClientCertificatePem")),
-            X509Certificate2.CreateFromPem(Required(agc, "CaCertificatePem")),
-            TimeSpan.FromSeconds(agc.GetValue("TimeoutSeconds", 20)));
+            LoadWithKey(Required(shared, "ClientCertificatePem")),
+            LoadWithKey(Required(shared, "RogueClientCertificatePem")),
+            X509Certificate2.CreateFromPem(Required(shared, "CaCertificatePem")),
+            TimeSpan.FromSeconds(shared.GetValue("TimeoutSeconds", 20)));
     }
 
     private static OriginTarget Target(IConfigurationSection section)
