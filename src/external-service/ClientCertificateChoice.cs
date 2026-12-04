@@ -1,6 +1,6 @@
 namespace ExternalService;
 
-/// <summary>The test mode: which client certificate external-service connects to AGC with.</summary>
+/// <summary>The test mode: which client certificate external-service connects to an origin gateway with.</summary>
 internal enum ClientCertificateMode
 {
     Valid,
@@ -32,32 +32,25 @@ internal sealed record ClientCertificateChoice(ClientCertificateMode Mode, strin
     /// <summary>Null when the parameter is repeated or names no mode.</summary>
     public static ClientCertificateChoice? From(QueryString query)
     {
-        var segments = query.HasValue ? query.Value![1..].Split('&') : [];
-        var forwarded = segments.Where(segment => !IsParameter(segment)).ToList();
-        if (forwarded.Count == segments.Length)
+        var (values, remaining) = QueryChoice.Take(query, Parameter);
+        if (values.Count == 0)
         {
-            return new(ClientCertificateMode.Valid, query.ToUriComponent());
+            return new(ClientCertificateMode.Valid, remaining.ToUriComponent());
         }
 
-        if (segments.Where(IsParameter).ToList() is not [var chosen])
+        if (values is not [var value])
         {
             return null;
         }
 
-        var value = Decode(chosen[(chosen.IndexOf('=') + 1)..]);
         foreach (var mode in Enum.GetValues<ClientCertificateMode>())
         {
             if (value == NameOf(mode))
             {
-                return new(mode, forwarded.Count == 0 ? "" : "?" + string.Join('&', forwarded));
+                return new(mode, remaining.ToUriComponent());
             }
         }
 
         return null;
     }
-
-    private static bool IsParameter(string segment) =>
-        Decode(segment.Split('=')[0]).Equals(Parameter, StringComparison.OrdinalIgnoreCase);
-
-    private static string Decode(string value) => Uri.UnescapeDataString(value.Replace('+', ' '));
 }

@@ -10,16 +10,22 @@ using Microsoft.AspNetCore.Builder;
 
 namespace LocalPath.Tests;
 
-/// <summary>test client -> external-service -> fake AGC -> container-service, all on real local ports.</summary>
+/// <summary>
+/// test client -> external-service -> fake origin gateway -> container-service, all on real local ports.
+/// There is one fake origin gateway per ingress pattern; pattern 1's stands in for AGC.
+/// </summary>
 public sealed class LocalPathHarness : IAsyncDisposable
 {
     public const string Hostname = "container-service.poc.test";
     public const string PodName = "container-service-test-pod";
 
+    /// <summary>The name the origin gateway of an ingress pattern answers to.</summary>
+    public static string HostnameOf(int pattern) => pattern == 1 ? Hostname : $"pattern-{pattern}.poc.test";
+
     /// <summary>The browser connects from its own loopback address so it differs from the other hops.</summary>
     public const string BrowserAddress = "127.0.0.2";
 
-    /// <summary>The address the fake AGC sees external-service connect from.</summary>
+    /// <summary>The address a fake origin gateway sees external-service connect from.</summary>
     public const string OutboundAddress = "127.0.0.1";
 
     private readonly List<IAsyncDisposable> _servers = [];
@@ -37,14 +43,32 @@ public sealed class LocalPathHarness : IAsyncDisposable
 
     public int AgcPort { get; private set; }
 
+    private readonly Dictionary<int, int> _furtherPorts = [];
+
+    /// <summary>The port of the fake origin gateway of an ingress pattern.</summary>
+    public int GatewayPort(int pattern) => pattern == 1 ? AgcPort : _furtherPorts[pattern];
+
     public static async Task<LocalPathHarness> StartAsync(LocalPathOptions? options = null)
     {
-        options ??= new LocalPathOptions();
         var harness = new LocalPathHarness();
+        try
+        {
+            await harness.StartPathAsync(options ?? new LocalPathOptions());
+            return harness;
+        }
+        catch
+        {
+            await harness.DisposeAsync();
+            throw;
+        }
+    }
+
+    private async Task StartPathAsync(LocalPathOptions options)
+    {
         using var pki = new TestPki();
         using var otherPki = new TestPki("Some other CA");
 
-        var containerService = await harness.StartAsync(ContainerServiceApp.Build(
+        var containerService = await StartAsync(ContainerServiceApp.Build(
         [
             "--urls=http://127.0.0.1:0",
             $"--POD_NAME={PodName}",
@@ -61,26 +85,42 @@ public sealed class LocalPathHarness : IAsyncDisposable
                 clientPki.IssueClientPem("external-service"),
                 otherPki.IssueClientPem("rogue-external-service"));
         using var clientCa = X509Certificate2.CreateFromPem(certificates.CaPem);
-        var agc = await FakeAgc.StartAsync(
-            containerService,
-            Hostname,
-            certificates.Server,
-            X509CertificateLoader.LoadCertificate(clientCa.RawData),
-            options.ForwardedForFromAgc,
-            options.AgcRefusesClientCertificatesWithHttp400);
-        harness._servers.Add(agc);
-        harness.AgcPort = agc.Port;
+        var trusted = clientCa.RawData;
+        async Task<int> StartGatewayAsync(int pattern, X509Certificate2 serverCertificate)
+        {
+            var gateway = await FakeOriginGateway.StartAsync(
+                pattern,
+                containerService,
+                HostnameOf(pattern),
+                serverCertificate,
+                X509CertificateLoader.LoadCertificate(trusted),
+                options.ForwardedForFromGateway,
+                options.PatternHeaderFromGateway,
+                options.GatewayRefusesClientCertificatesWithHttp400);
+            _servers.Add(gateway);
+            return gateway.Port;
+        }
+
+        AgcPort = await StartGatewayAsync(1, certificates.Server);
+        List<string> furtherSettings = [];
+        foreach (var pattern in options.FurtherPatterns)
+        {
+            var port = _furtherPorts[pattern] =
+                await StartGatewayAsync(pattern, serverPki.IssueServer(HostnameOf(pattern)));
+            furtherSettings.Add($"--Pattern{pattern}:Address=https://127.0.0.1:{port}");
+            furtherSettings.Add($"--Pattern{pattern}:Hostname={HostnameOf(pattern)}");
+        }
         if (options.AgcCloses is { } when)
         {
             var closing = ClosingTarget.Start(certificates.Server, when);
-            harness._servers.Add(closing);
-            harness.AgcPort = closing.Port;
+            _servers.Add(closing);
+            AgcPort = closing.Port;
         }
 
-        var externalService = await harness.StartAsync(ExternalServiceApp.Build(
+        var externalService = await StartAsync(ExternalServiceApp.Build(
         [
             "--urls=http://127.0.0.1:0",
-            $"--Agc:Address={harness.TargetAddress(options)}",
+            $"--Agc:Address={TargetAddress(options)}",
             $"--Agc:Hostname={Hostname}",
             $"--Agc:ClientCertificatePem={certificates.ClientPem}",
             $"--Agc:RogueClientCertificatePem={certificates.RogueClientPem}",
@@ -88,10 +128,11 @@ public sealed class LocalPathHarness : IAsyncDisposable
             $"--Agc:CaCertificatePem={certificates.CaPem}",
             $"--Edge:FrontEndSuppliesClientAddress={options.FrontEndSuppliesClientAddress}",
             "--Logging:LogLevel:Default=Warning",
+            .. furtherSettings,
+            .. options.ExtraSettings,
         ]));
 
-        harness.Browser = CreateBrowser(externalService);
-        return harness;
+        Browser = CreateBrowser(externalService);
     }
 
     /// <summary>Browses to external-service and reads both what it sent and what container-service saw.</summary>
@@ -188,6 +229,15 @@ internal sealed record PathCertificates(X509Certificate2 Server, string CaPem, s
 
 public sealed record LocalPathOptions
 {
+    /// <summary>The ingress patterns that have a configured target besides pattern 1.</summary>
+    public int[] FurtherPatterns { get; init; } = [2, 3];
+
+    /// <summary>More command-line settings for external-service.</summary>
+    public string[] ExtraSettings { get; init; } = [];
+
+    /// <summary>Replaces the pattern header a fake origin gateway sets. Empty removes the header.</summary>
+    public string? PatternHeaderFromGateway { get; init; }
+
     /// <summary>Uses certificates from this directory instead of ones issued for the run.</summary>
     public string? CertificateDirectory { get; init; }
 
@@ -196,10 +246,10 @@ public sealed record LocalPathOptions
     public string? AgcCertificateName { get; init; }
     public bool ClientCertificateFromUntrustedCa { get; init; }
 
-    /// <summary>Replaces the X-Forwarded-For chain the fake AGC forwards. Empty removes the header.</summary>
-    public string? ForwardedForFromAgc { get; init; }
+    /// <summary>Replaces the X-Forwarded-For chain a fake origin gateway forwards. Empty removes the header.</summary>
+    public string? ForwardedForFromGateway { get; init; }
 
-    public bool AgcRefusesClientCertificatesWithHttp400 { get; init; }
+    public bool GatewayRefusesClientCertificatesWithHttp400 { get; init; }
     public bool AgcNeverAnswers { get; init; }
 
     /// <summary>The target is not the fake AGC but one that ends every connection without a word.</summary>

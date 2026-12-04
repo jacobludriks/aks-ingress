@@ -26,7 +26,7 @@ public class HtmlEncodingTests
     public async Task Hostile_values_in_the_summary_are_shown_as_text()
     {
         await using var path = await LocalPathHarness.StartAsync(
-            new LocalPathOptions { ForwardedForFromAgc = Hostile });
+            new LocalPathOptions { ForwardedForFromGateway = Hostile });
 
         var page = await path.BrowseAsync("/", ("X-Forwarded-Client-Cert", Hostile));
 

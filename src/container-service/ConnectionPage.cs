@@ -14,9 +14,12 @@ internal static class ConnectionPage
         var peer = new IPEndPoint(connection.RemoteIpAddress ?? IPAddress.None, connection.RemotePort);
         var headers = context.Request.Headers;
 
+        var pattern = IngressPatterns.From(headers);
+
         var html = new StringBuilder();
         html.Append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>container-service</title></head><body>");
         html.Append("<h1>Client connection as seen by container-service</h1><dl>");
+        Fact(html, "ingress-pattern", "Ingress pattern", IngressPatterns.NameOf(pattern));
         Fact(html, "pod-name", "Served by pod", podName);
         Fact(html, "tcp-peer", "TCP peer address", peer.ToString());
         Header(html, headers, "True-Client-IP");
@@ -25,13 +28,11 @@ internal static class ConnectionPage
         Header(html, headers, "X-Forwarded-Client-Cert");
         html.Append("</dl>");
         html.Append("<p id=\"identity-note\">");
-        html.Append(Encode(
-            "The pod sees AGC's mesh identity, not external-service's client certificate. "
-            + "That certificate is verified by AGC and terminates there."));
+        html.Append(Encode(IngressPatterns.IdentityNote(pattern)));
         html.Append("</p>");
 
         html.Append("<h2>Route according to X-Forwarded-For</h2>");
-        Chain(html, ForwardingChain.Parse(headers["X-Forwarded-For"]));
+        Chain(html, ForwardingChain.Parse(headers["X-Forwarded-For"], pattern));
 
         html.Append("<h2>All request headers</h2>");
         Table(html, "received-headers", "Header", "Value", headers

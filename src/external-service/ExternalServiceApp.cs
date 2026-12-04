@@ -5,8 +5,9 @@ public static class ExternalServiceApp
     public static WebApplication Build(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
-        var target = AgcTarget.From(builder.Configuration.GetSection("Agc"));
-        builder.Services.AddSingleton(_ => new AgcClient(target));
+        var targets = OriginTargets.From(builder.Configuration);
+        builder.Services.AddSingleton(targets);
+        builder.Services.AddSingleton(_ => new OriginClient(targets));
         builder.Services.AddSingleton(
             new EdgeOptions(builder.Configuration.GetValue<bool>("Edge:FrontEndSuppliesClientAddress")));
 

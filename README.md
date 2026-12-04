@@ -114,6 +114,7 @@ sequenceDiagram
 | `X-Forwarded-Client-Cert` | forwarded | a caller's value does not reach the pod | set by Istio: `.../ns/azure-alb-system/sa/alb-controller-istio-extension-sa` |
 | `x-azure-ja4-fingerprint` | not set | added | TLS fingerprint of AGC's caller |
 | `Host` | the made-up hostname | | |
+| `X-Ingress-Pattern` | not set | set to `1` by the `HTTPRoute`, replacing any caller's | selects the hop labels; absent means pattern 1 |
 
 external-service also drops connection headers (`Host`, `Connection`, `Keep-Alive`, `TE`, `Trailer`,
 `Transfer-Encoding`, `Upgrade`, `Expect`, `Accept-Encoding`, the `Proxy-*` headers) and, on App
@@ -135,6 +136,10 @@ its own sidecar (`127.0.0.6`).
 ### Test modes
 
 Choose with the links on the page, or `?client-certificate=valid|none|rogue`.
+
+The ingress pattern is chosen the same way, or with `?ingress-pattern=1|2|3`; without it, pattern 1.
+Only patterns with a configured target can be chosen. So far only pattern 1 is deployed to Azure;
+patterns 2 and 3 exist on the local path alone.
 
 | Outcome shown | Meaning |
 | --- | --- |
@@ -207,7 +212,7 @@ Access Control Administrator), the right to purge a deleted Key Vault, and 8 vCP
 ### Run locally, without Azure
 
 ```powershell
-dotnet test aks-ingress.slnx                 # both services with a fake AGC between them
+dotnet test aks-ingress.slnx                 # both services with a fake origin gateway between them
 .\scripts\lint.ps1 -HelmPath <helm.exe>      # Bicep build, chart lint
 ```
 
@@ -267,6 +272,8 @@ external-service (set by Bicep on App Service):
 | `Agc__RogueClientCertificatePem` | rogue certificate and key (Key Vault reference) |
 | `Agc__CaCertificatePem` | the only CA trusted for AGC's certificate (Key Vault reference) |
 | `Agc__TimeoutSeconds` | optional, default 20 |
+| `Pattern2__Address`, `Pattern2__Hostname` | optional, both or neither: the target of ingress pattern 2. It uses the `Agc__` certificates and timeout. Not yet set by Bicep |
+| `Pattern3__Address`, `Pattern3__Hostname` | the same for ingress pattern 3 |
 | `Edge__FrontEndSuppliesClientAddress` | `true` behind the App Service front end |
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `false`, so ASP.NET does not consume the front end's `X-Forwarded-For` entry |
 
@@ -278,7 +285,7 @@ container-service takes `POD_NAME` (set by the chart; the machine name otherwise
 | --- | --- |
 | `src/external-service/` | the edge stand-in |
 | `src/container-service/` | the service in the cluster, and its Dockerfile |
-| `tests/LocalPath.Tests/` | end-to-end tests on local ports with a fake AGC |
+| `tests/LocalPath.Tests/` | end-to-end tests on local ports with a fake origin gateway per ingress pattern |
 | `infra/` | Bicep: `main.bicep` and modules |
 | `charts/container-service/` | Helm chart for everything the PoC puts in the cluster, apart from the ALB charts and the TLS Secrets |
 | `scripts/` | `deploy`, `verify`, `teardown`, `new-certificates`, `lint`, shared `common.ps1` |
