@@ -13,5 +13,7 @@ internal static class Labels
 
     public const string ApplicationGatewayViaIstio = "Application Gateway address (appended by the Istio ingress gateway)";
     public const string ApplicationGatewayViaApiManagement = "Application Gateway address (appended by API Management)";
+    public const string ApplicationGatewayRepeatedByApiManagement =
+        "Application Gateway address (appended a second time by API Management)";
     public const string ApiManagementViaIstio = "API Management address (appended by the Istio ingress gateway)";
 }

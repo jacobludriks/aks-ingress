@@ -20,8 +20,8 @@ internal static class ForwardingChain
         EndUser,
     ];
 
-    // Pattern 2's chain is as observed in Azure on 2026-12-04: Application Gateway appends its caller
-    // with the port. Pattern 3's is what the products are expected to append; it has yet to be observed.
+    // Both chains are as observed in Azure on 2026-12-04. Application Gateway appends its caller with
+    // the port; API Management appends the address it was called from twice.
     private const string OutboundViaApplicationGateway =
         "external-service outbound address (appended by Application Gateway)";
 
@@ -35,6 +35,7 @@ internal static class ForwardingChain
     private static readonly string[] ThroughApiManagement =
     [
         "API Management address (appended by the Istio ingress gateway)",
+        "Application Gateway address (appended a second time by API Management)",
         "Application Gateway address (appended by API Management)",
         OutboundViaApplicationGateway,
         EndUser,
