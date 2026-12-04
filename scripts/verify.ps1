@@ -17,6 +17,7 @@ param(
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'ingress-gateway.ps1')
+. (Join-Path $PSScriptRoot 'api-management.ps1')
 
 $script:Results = @()
 
@@ -440,8 +441,9 @@ Test-Criterion 'A request from this machine straight to AGC with a valid client 
     "TCP connect to $agc ($address) port 443 unanswered after 20 s; $(Format-Result $result)"
 }
 
-# Checks of their own for ingress pattern 2; they use what the checks above have found.
+# Checks of their own for ingress patterns 2 and 3; they use what the checks above have found.
 . (Join-Path $PSScriptRoot 'verify-pattern-2.ps1')
+. (Join-Path $PSScriptRoot 'verify-pattern-3.ps1')
 
 Write-Step 'Result'
 # Said here, so that a run without failures is not read as all five done criteria met.

@@ -13,7 +13,7 @@ param(
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 Write-Step 'Bicep build'
-foreach ($template in 'main.bicep', 'load-generator.bicep') {
+foreach ($template in 'main.bicep', 'api-management-api.bicep', 'load-generator.bicep') {
     Invoke-Native 'az' @('bicep', 'build', '--file', (Join-Path $script:RepoRoot "infra\$template"), '--stdout') | Out-Null
     Write-Host "infra/$template builds."
 }

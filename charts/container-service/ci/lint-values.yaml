@@ -9,3 +9,7 @@ agc:
 pattern2:
   ingressHostname: ingress-2.example
   callerCidr: 10.0.5.0/24
+pattern3:
+  ingressHostname: ingress-3.example
+  callerCidr: 10.0.7.0/24
+  callerName: apim-client.example

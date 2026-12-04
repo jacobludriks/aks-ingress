@@ -1,11 +1,14 @@
 <#
 .SYNOPSIS
 Deploys the PoC: certificates, Azure resources (Bicep, including external-service's App Service, its
-Key Vault, Application Gateway, and the NSGs that admit only external-service's outbound addresses to
-AGC and to Application Gateway), the container-service image (az acr build), inside the private
-cluster with `az aks command invoke` the ALB Controller, its Service Mesh Extension, the
-container-service chart, the TLS Secrets AGC and the Istio ingress gateway use and that gateway's
-private load balancer, and the external-service code. Safe to run again.
+Key Vault, Application Gateway, API Management, and the NSGs that admit only external-service's
+outbound addresses to AGC and to Application Gateway), then closes API Management to the internet and
+gives it its routes, the container-service image (az acr build), inside the private cluster with
+`az aks command invoke` the ALB Controller, its Service Mesh Extension, the container-service chart,
+the TLS Secrets AGC and the Istio ingress gateway use and that gateway's private load balancer, and
+the external-service code. As soon as API Management can reach the ingress gateway, it is checked that
+it validates the gateway's certificate against the private CA and presents its client certificate; the
+script stops if not. Safe to run again.
 
 .PARAMETER OperatorIpAddress
 Limits browsing to external-service to this public IPv4 address. Left out, anyone may browse to it;
@@ -25,6 +28,7 @@ param(
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'ingress-gateway.ps1')
+. (Join-Path $PSScriptRoot 'api-management.ps1')
 
 if ($OperatorIpAddress) {
     $parsed = $null
@@ -36,14 +40,14 @@ if ($OperatorIpAddress) {
 
 Write-Step 'Target'
 Select-PocSubscription -RequireConfirmation -ConfirmSubscriptionId $ConfirmSubscriptionId `
-    -Action "This creates billable resources in resource group '$ResourceGroup' ($Location), including a private AKS cluster with two Standard_D4s_v5 nodes, Application Gateway for Containers, an Application Gateway Standard_v2 (autoscaling from 2, billed while it exists) with its public IP address, an internal load balancer for the Istio ingress gateway, an App Service B1 plan and a Key Vault."
+    -Action "This creates billable resources in resource group '$ResourceGroup' ($Location), including a private AKS cluster with two Standard_D4s_v5 nodes, Application Gateway for Containers, an Application Gateway Standard_v2 (autoscaling from 2, billed while it exists) with its public IP address, an internal load balancer for the Istio ingress gateway, API Management Standard v2 with one unit (the largest item, about A`$1.44 an hour at the list price of December 2026) with its private endpoint and two private DNS zones, an App Service B1 plan and a Key Vault."
 
 Write-Step 'Checks'
 $groupExists = Test-ResourceGroup $ResourceGroup
 if ($groupExists) { Assert-PocResourceGroup $ResourceGroup }
 
 foreach ($provider in 'Microsoft.ContainerService', 'Microsoft.ContainerRegistry', 'Microsoft.Network', 'Microsoft.ManagedIdentity',
-    'Microsoft.ServiceNetworking', 'Microsoft.NetworkFunction', 'Microsoft.Web', 'Microsoft.KeyVault') {
+    'Microsoft.ServiceNetworking', 'Microsoft.NetworkFunction', 'Microsoft.Web', 'Microsoft.KeyVault', 'Microsoft.ApiManagement') {
     $state = (Invoke-Az @('provider', 'show', '-n', $provider, '--query', 'registrationState', '-o', 'tsv')).Trim()
     if ($state -ne 'Registered') {
         Write-Host "Registering resource provider $provider in the subscription"
@@ -56,6 +60,19 @@ if ($revisions -notcontains $IstioRevision) {
     throw "Istio add-on revision $IstioRevision is not offered in $Location. Available: $($revisions -join ', '). Pass -IstioRevision."
 }
 
+# Said now rather than after a quarter of an hour of creating resources.
+$deletedApim = @(Get-PocDeletedApiManagements $ResourceGroup)
+if ($deletedApim.Count -gt 0) {
+    throw "A soft-deleted API Management service holds the name this deployment needs: $(($deletedApim | ForEach-Object { $_.Name }) -join ', '). Run .\scripts\teardown.ps1, which purges it."
+}
+# A service that has been closed to the internet stays closed: the deployment is told what it has.
+$apimPublicAccess = 'Enabled'
+if ($groupExists) {
+    foreach ($service in @(Get-PocApiManagements $ResourceGroup)) {
+        if ((Get-ArmResource $service.id).properties.publicNetworkAccess -eq 'Disabled') { $apimPublicAccess = 'Disabled' }
+    }
+}
+
 Write-Step 'Certificates'
 & (Join-Path $PSScriptRoot 'new-certificates.ps1')
 
@@ -64,7 +81,7 @@ if (-not $groupExists) {
     Invoke-Az @('group', 'create', '-n', $ResourceGroup, '-l', $Location, '--tags', "$($script:PocTagName)=$($script:PocTagValue)", '-o', 'none') | Out-Null
 }
 
-Write-Step 'Azure resources (Bicep; a new environment takes around 15 minutes)'
+Write-Step 'Azure resources (Bicep; a new environment takes around 25 minutes)'
 # The certificates for Key Vault go in a parameters file, so that no key appears on a command line.
 $parametersFile = Join-Path ([IO.Path]::GetTempPath()) ('aks-ingress-poc-parameters-' + [Guid]::NewGuid().ToString('N') + '.json')
 try {
@@ -78,6 +95,8 @@ try {
             caCertificatePem          = @{ value = Read-CertificateFile 'ca.crt' }
             pattern2CertificatePfx      = @{ value = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:CertificateDirectory 'pattern-2-origin.pfx'))) }
             pattern2CertificatePassword = @{ value = Read-CertificateFile 'pattern-2-origin.pfx.password' }
+            pattern3CertificatePfx      = @{ value = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:CertificateDirectory 'pattern-3-origin.pfx'))) }
+            pattern3CertificatePassword = @{ value = Read-CertificateFile 'pattern-3-origin.pfx.password' }
         }
     }
     [IO.File]::WriteAllText($parametersFile, ($parameters | ConvertTo-Json -Depth 5))
@@ -86,10 +105,19 @@ try {
         '--parameters', "@$parametersFile",
         '--parameters', "location=$Location", "istioRevision=$IstioRevision", "agcHostname=$($script:PocHostname)",
         "pattern2Hostname=$($script:PocPattern2Hostname)", "pattern2IngressHostname=$($script:PocPattern2IngressHostname)",
+        "pattern3Hostname=$($script:PocPattern3Hostname)", "pattern3IngressHostname=$($script:PocPattern3IngressHostname)",
+        "apimPublicNetworkAccess=$apimPublicAccess",
         "albNamespace=$($script:AlbNamespace)", "operatorIpAddress=$OperatorIpAddress", '-o', 'none') | Out-Null
 }
 finally { Remove-Item -Force $parametersFile -ErrorAction SilentlyContinue }
 $outputs = Get-PocOutputs $ResourceGroup
+
+# In this order, so that API Management has no route while the internet can call it.
+Write-Step "API Management $($outputs.apimName): disabling public network access"
+Disable-PocApimPublicAccess $ResourceGroup $outputs.apimName
+
+Write-Step "API Management $($outputs.apimName): client certificate, backends and routes"
+Publish-PocApimApi $ResourceGroup $outputs.apimName
 
 Write-Step 'container-service image (az acr build)'
 $tag = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
@@ -158,6 +186,10 @@ agc:
 pattern2:
   ingressHostname: $($script:PocPattern2IngressHostname)
   callerCidr: $($outputs.appGatewaySubnetPrefix)
+pattern3:
+  ingressHostname: $($script:PocPattern3IngressHostname)
+  callerCidr: $($outputs.apimIntegrationSubnetPrefix)
+  callerName: $($script:PocApimClientName)
 "@
 try {
     # --wait stays below the five minutes az waits for a command.
@@ -173,6 +205,10 @@ kubectl create secret tls agc-listener-tls -n __NAMESPACE__ --cert=server.crt --
 kubectl create secret tls ingress-pattern-2-tls -n __INGRESS_NAMESPACE__ \
   --cert=pattern-2-ingress.crt --key=pattern-2-ingress.key \
   --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+# Pattern 3's entry also verifies its caller, against ca.crt.
+kubectl create secret generic ingress-pattern-3-tls -n __INGRESS_NAMESPACE__ \
+  --from-file=tls.crt=pattern-3-ingress.crt --from-file=tls.key=pattern-3-ingress.key --from-file=ca.crt=ca.crt \
+  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl get pods -n __NAMESPACE__ -o wide
 '@ -creplace '__NAMESPACE__', (Get-ChartValue 'namespace') -creplace '__INGRESS_NAMESPACE__', (Get-ChartValue 'ingressNamespace')
     $logs = Invoke-AksScript $ResourceGroup $outputs.aksName $install -Attach @{
@@ -185,19 +221,38 @@ kubectl get pods -n __NAMESPACE__ -o wide
         'server.key'  = (Join-Path $script:CertificateDirectory 'server.key')
         'pattern-2-ingress.crt' = (Join-Path $script:CertificateDirectory 'pattern-2-ingress.crt')
         'pattern-2-ingress.key' = (Join-Path $script:CertificateDirectory 'pattern-2-ingress.key')
+        'pattern-3-ingress.crt' = (Join-Path $script:CertificateDirectory 'pattern-3-ingress.crt')
+        'pattern-3-ingress.key' = (Join-Path $script:CertificateDirectory 'pattern-3-ingress.key')
     }
     Write-Host $logs
 }
 finally { Remove-Item -Force $values }
 
-Write-Step 'Waiting for AGC to take up the configuration'
-Wait-AgcConfiguration $ResourceGroup $outputs.aksName | Out-Null
-
 Write-Step "Istio internal ingress gateway at $($outputs.ingressPrivateIp)"
 Write-Host (Set-PocIngressGateway $ResourceGroup $outputs.aksName $outputs.ingressSubnetName $outputs.ingressPrivateIp $outputs.istioRevision)
 
-Write-Step 'Waiting for Application Gateway to find the ingress gateway healthy'
+# As early as it can be asked: pattern 3 rests on this combination, and API Management is the most
+# expensive thing deployed.
+Write-Step 'Early check: API Management validates the ingress gateway against the private CA and presents its client certificate'
+for ($attempt = 1; ; $attempt++) {
+    try {
+        Write-Host (Test-PocApimBackend $ResourceGroup $outputs.aksName $outputs.apimGatewayHost).Detail
+        break
+    }
+    catch {
+        if ($attempt -ge 2) {
+            throw "The early check of pattern 3 failed. The environment is still there and billed: look into it now or run .\scripts\teardown.ps1. Certificate validation is not to be switched off; if Standard v2 cannot do both, that is a decision for the owner of the PoC (ticket 04, under Comments, says how to see why).`n$($_.Exception.Message)"
+        }
+        Write-Host "Not yet, trying once more: $($_.Exception.Message)"
+    }
+}
+
+Write-Step 'Waiting for AGC to take up the configuration'
+Wait-AgcConfiguration $ResourceGroup $outputs.aksName | Out-Null
+
+Write-Step 'Waiting for Application Gateway to find the ingress gateway and API Management healthy'
 Wait-AppGatewayBackend $ResourceGroup $outputs.appGatewayName 'pattern-2'
+Wait-AppGatewayBackend $ResourceGroup $outputs.appGatewayName 'pattern-3'
 
 Write-Step 'external-service: certificates from Key Vault'
 $app = Invoke-AzJson @('webapp', 'show', '-g', $ResourceGroup, '-n', $outputs.externalServiceName)
@@ -234,13 +289,18 @@ Wait-ExternalService $outputs.externalServiceUrl
 Write-Step 'Waiting for external-service to reach container-service through ingress pattern 2'
 Wait-ExternalService "$($outputs.externalServiceUrl)/?ingress-pattern=2" -Through 'ingress pattern 2'
 
+Write-Step 'Waiting for external-service to reach container-service through ingress pattern 3'
+Wait-ExternalService "$($outputs.externalServiceUrl)/?ingress-pattern=3" -Through 'ingress pattern 3'
+
 Write-Step 'Deployed'
 Write-Host "Resource group : $ResourceGroup"
 Write-Host "Cluster        : $($outputs.aksName)"
 Write-Host "Registry       : $($outputs.registryLoginServer)"
 Write-Host "AGC frontend   : $($outputs.agcFrontendFqdn) (TLS name $($script:PocHostname), client certificate required, from external-service only)"
 Write-Host "App Gateway    : $($outputs.appGatewayPublicIp) (pattern 2, TLS name $($script:PocPattern2Hostname), client certificate required, from external-service only)"
-Write-Host "Ingress gateway: $($outputs.ingressPrivateIp) (private; pattern 2, from Application Gateway's subnet $($outputs.appGatewaySubnetPrefix) only)"
+Write-Host "                 pattern 3 on the same address, TLS name $($script:PocPattern3Hostname)"
+Write-Host "API Management : $($outputs.apimGatewayHost) (private endpoint only; pattern 3)"
+Write-Host "Ingress gateway: $($outputs.ingressPrivateIp) (private; pattern 2 from Application Gateway's subnet $($outputs.appGatewaySubnetPrefix) only, pattern 3 from API Management's $($outputs.apimIntegrationSubnetPrefix) with its client certificate only)"
 Write-Host "Key Vault      : $($outputs.keyVaultName)"
 $access = if ($OperatorIpAddress) { "only from $OperatorIpAddress" } else { 'open to anyone' }
 Write-Host "external-service: $($outputs.externalServiceUrl) ($access)"

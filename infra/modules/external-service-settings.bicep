@@ -5,6 +5,8 @@ param agcAddress string
 param agcHostname string
 param pattern2Address string
 param pattern2Hostname string
+param pattern3Address string
+param pattern3Hostname string
 param clientCertificateUri string
 param rogueClientCertificateUri string
 param caCertificateUri string
@@ -21,6 +23,8 @@ resource settings 'Microsoft.Web/sites/config@2024-11-01' = {
     Agc__Hostname: agcHostname
     Pattern2__Address: pattern2Address
     Pattern2__Hostname: pattern2Hostname
+    Pattern3__Address: pattern3Address
+    Pattern3__Hostname: pattern3Hostname
     Agc__ClientCertificatePem: '@Microsoft.KeyVault(SecretUri=${clientCertificateUri})'
     Agc__RogueClientCertificatePem: '@Microsoft.KeyVault(SecretUri=${rogueClientCertificateUri})'
     Agc__CaCertificatePem: '@Microsoft.KeyVault(SecretUri=${caCertificateUri})'

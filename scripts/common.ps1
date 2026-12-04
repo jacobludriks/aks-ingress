@@ -17,12 +17,20 @@ $script:PocHostname = 'container-service.aks-ingress-poc.internal'
 # external-service sends as SNI and Host, and the one that gateway sends on to the Istio ingress gateway.
 $script:PocPattern2Hostname = 'pattern-2.aks-ingress-poc.internal'
 $script:PocPattern2IngressHostname = 'ingress-2.aks-ingress-poc.internal'
+# Pattern 3's, likewise: its listener's name and the one API Management calls the ingress gateway by,
+# and the name in the client certificate that API Management presents there.
+$script:PocPattern3Hostname = 'pattern-3.aks-ingress-poc.internal'
+$script:PocPattern3IngressHostname = 'ingress-3.aks-ingress-poc.internal'
+$script:PocApimClientName = 'apim-client.aks-ingress-poc.internal'
 # Where new-certificates.ps1 writes certificates and private keys. Ignored by git.
 $script:CertificateDirectory = Join-Path $script:RepoRoot 'certs'
 # The files it writes there. A set lacking any of them is replaced.
 $script:CertificateFiles = 'ca.crt', 'server.crt', 'server.key', 'client.pem', 'rogue-ca.crt', 'rogue-client.pem',
     'pattern-2-origin.crt', 'pattern-2-origin.pfx', 'pattern-2-origin.pfx.password',
-    'pattern-2-ingress.crt', 'pattern-2-ingress.key'
+    'pattern-2-ingress.crt', 'pattern-2-ingress.key',
+    'pattern-3-origin.crt', 'pattern-3-origin.pfx', 'pattern-3-origin.pfx.password',
+    'pattern-3-ingress.crt', 'pattern-3-ingress.key',
+    'apim-client.pfx', 'apim-client.pfx.password', 'apim-client.pem'
 # Where load-test.ps1 keeps what it uses to reach the load generator.
 $script:LoadGeneratorDirectory = Join-Path $script:CertificateDirectory 'load-generator'
 # The NSG rule that admits the load generator at an origin gateway, only while it is under load, and

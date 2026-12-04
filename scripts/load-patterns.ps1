@@ -43,5 +43,27 @@ function Get-LoadPatterns([hashtable]$Outputs) {
                 }
             }
         }
+        3 = @{
+            Name              = 'edge -> Application Gateway -> API Management -> Istio ingress gateway -> pod'
+            # The same Application Gateway and NSG as pattern 2, told apart by the host name.
+            Address           = $Outputs.appGatewayPublicIp
+            Hostname          = $script:PocPattern3Hostname
+            Subnet            = $Outputs.appGatewaySubnetName
+            NsgRulePriority   = 101
+            Namespaces        = @((Get-ChartValue 'namespace'), (Get-ChartValue 'ingressNamespace'))
+            GetOriginCapacity = {
+                param($ResourceGroup, $Outputs)
+                $gateway = Invoke-AzJson @('network', 'application-gateway', 'show', '-g', $ResourceGroup, '-n', $Outputs.appGatewayName)
+                $apim = Invoke-AzJson @('resource', 'show', '-g', $ResourceGroup, '-n', $Outputs.apimName,
+                    '--resource-type', 'Microsoft.ApiManagement/service', '--api-version', '2024-05-01')
+                [ordered]@{
+                    applicationGatewaySku  = $gateway.sku.name
+                    autoscaleMinInstances  = $gateway.autoscaleConfiguration.minCapacity
+                    autoscaleMaxInstances  = $gateway.autoscaleConfiguration.maxCapacity
+                    apiManagementSku       = $apim.sku.name
+                    apiManagementUnits     = $apim.sku.capacity
+                }
+            }
+        }
     }
 }

@@ -30,6 +30,28 @@ browser -> external-service -> NSG -> Application Gateway Standard_v2 (frontend 
 - `deploy.ps1` pins the ingress gateway's internal load balancer (subnet, address,
   `externalTrafficPolicy: Local`) and its replicas with `kubectl`; `verify.ps1` checks them.
 
+## Ingress pattern 3
+
+The same deployment publishes it a third way. It has not yet been run in Azure.
+
+```
+browser -> external-service -> NSG -> the same Application Gateway (frontend mTLS, its own listener)
+  -> TLS -> API Management Standard v2 (private endpoint) -> mTLS (outbound VNet integration)
+  -> Istio internal ingress gateway -> Istio mTLS -> container-service
+```
+
+- API Management only routes `GET` and authenticates to the ingress gateway: it validates that
+  gateway's certificate against the private CA and presents a client certificate. The ingress gateway
+  requires that certificate and admits it from API Management's integration subnet only.
+- Public network access can only be disabled once a service and its private endpoint exist.
+  `deploy.ps1` disables it after the Bicep deployment and only then gives the service its routes; a
+  later run leaves it disabled.
+- As early as the ingress gateway is up, `deploy.ps1` checks from a probe pod that API Management
+  reaches the pod, and fails through a second API (`/control-untrusted-ca/`) whose backend accepts only
+  another CA. If it cannot do both, do not switch certificate validation off.
+- API Management's private endpoint accepts any caller that can reach it inside the VNet, and
+  Application Gateway presents it no client certificate.
+
 ## Prerequisites
 
 ### Tools
@@ -51,12 +73,12 @@ by PowerShell alone.
 
 - A subscription in which you can create resource groups, resources and role assignments (Owner, or
   Contributor plus Role Based Access Control Administrator), register resource providers, and purge a
-  deleted Key Vault (Owner can).
+  deleted Key Vault and a deleted API Management service (Owner can).
 - 8 vCPUs of DSv5 quota in the region (default `australiaeast`).
 - `deploy.ps1` registers any of these resource providers that are not registered yet:
   `Microsoft.ContainerService`, `Microsoft.ContainerRegistry`, `Microsoft.Network`,
   `Microsoft.ManagedIdentity`, `Microsoft.ServiceNetworking`, `Microsoft.NetworkFunction`,
-  `Microsoft.Web`, `Microsoft.KeyVault`.
+  `Microsoft.Web`, `Microsoft.KeyVault`, `Microsoft.ApiManagement`.
 
 ### Operator machine
 
@@ -86,8 +108,10 @@ is what `verify.ps1` is for.
 
 The resources are billed for as long as they exist: a private AKS cluster with two
 `Standard_D4s_v5` nodes, Application Gateway for Containers, an Application Gateway `Standard_v2`
-with its public IP, an internal load balancer, a NAT gateway and its public IP, a container
-registry, an App Service B1 plan and a Key Vault. Tear down when you are done.
+with its public IP, API Management `StandardV2` with one unit (the largest item, about A$1.44 an hour
+at list price in December 2026) with a private endpoint and two private DNS zones, an internal load
+balancer, a NAT gateway and its public IP, a container registry, an App Service B1 plan and a Key
+Vault. Tear down when you are done.
 
 ```powershell
 az login
@@ -115,12 +139,14 @@ question.
 .\scripts\deploy.ps1 -ConfirmSubscriptionId <subscription id>     # az account show --query id -o tsv
 ```
 
-What it does, in order: checks and provider registration, certificates, Bicep, image build, ALB
-Controller and Service Mesh Extension, container-service chart and the two TLS Secrets, waits for AGC
-to accept the configuration, waits for App Service to read the certificates from Key Vault, deploys
-the external-service code, and waits until a request returns the page through AGC.
+What it does, in order: checks and provider registration, certificates, Bicep, closing API Management
+to the internet and giving it its routes, image build, ALB Controller and Service Mesh Extension,
+container-service chart and the TLS Secrets, the ingress gateway's load balancer, the early check of
+pattern 3, waits for AGC to accept the configuration and for Application Gateway to find its backends
+healthy, waits for App Service to read the certificates from Key Vault, deploys the external-service
+code, and waits until a request returns the page through each pattern.
 
-A deployment from nothing took about 25 minutes. While the code of a new app is starting, the last step
+A deployment from nothing took about 25 minutes before pattern 3, which has not been timed. While the code of a new app is starting, the last step
 prints App Service's whole welcome page a few times after `Not yet:`; that is expected and ends by
 itself.
 
@@ -182,9 +208,10 @@ the race with AGC closing the connection. Reload.
 .\scripts\verify.ps1
 ```
 
-It takes a few minutes, prints PASS or FAIL for each of its 24 checks (10 of them in
-`verify-pattern-2.ps1`) and exits 1 if any fails. It changes nothing except for two
-short-lived probes in the cluster (a pod, and a pod in a temporary namespace), which it removes.
+It takes a few minutes, prints PASS or FAIL for each of its 35 checks (10 of them in
+`verify-pattern-2.ps1`, 11 in `verify-pattern-3.ps1`) and exits 1 if any fails. It changes nothing
+except for short-lived probe pods in the cluster, which it removes. The one for pattern 3's ingress
+gateway entry is given the client certificates and keys it tries.
 Parameters: `-ResourceGroup`, and `-OperatorIpAddress` (your public address, instead of asking
 api.ipify.org). It needs the `certs\` folder that the last deployment used.
 
@@ -217,6 +244,12 @@ private address and replicas, backend health, refusal of a caller outside Applic
 subnet, the full chain (it prints every header the pod received), the ingress gateway's mesh identity,
 both rejections and the blocked direct request.
 
+`verify-pattern-3.ps1` checks pattern 3: API Management's SKU, private endpoint, disabled public
+network access and VNet integration; that it only routes; that it refuses this machine over the
+internet; the private call with its control; backend health; that the ingress gateway refuses any
+certificate but API Management's, and that one from outside its subnet; the full chain; the mesh
+identity; both rejections and the blocked direct request.
+
 ## Load test
 
 The load generator plays the edge and calls an origin gateway directly with external-service's client
@@ -238,7 +271,8 @@ is loaded, and removes the rule and the VM at the end, also after a failure. `-K
 leaves the VM (billed) for another run. A run of `deploy.ps1` replaces the NSG's rules, so it never
 keeps an allowance; do not run it, or `verify.ps1`, during a load test. (The NSG check of pattern 2
 accepts the rule while it names the load generator's address; that of pattern 1 does not.) Pattern 2
-is called at Application Gateway's public address as `pattern-2.aks-ingress-poc.internal`. Other
+is called at Application Gateway's public address as `pattern-2.aks-ingress-poc.internal`, pattern 3
+at the same address as `pattern-3.aks-ingress-poc.internal`. Other
 parameters: `-Runs`, `-SteadySeconds`, `-RampStepSeconds`, `-WarmUpSeconds`, `-VmSize`,
 `-OperatorIpAddress` (SSH is admitted from it alone; left out, it is asked of api.ipify.org),
 `-OutputDirectory`.
@@ -256,10 +290,11 @@ use during the first step that was not sustained; check it before relying on it.
 ```
 
 It shows the subscription and what it is about to delete, and waits for `yes` (or takes
-`-ConfirmSubscriptionId`; `-ResourceGroup` as for deploy). It deletes the cluster, the AGC
-association, frontend and resource, the role assignments scoped in the two resource groups, and the
-resource group; purges the Key Vault deleted with it; checks that none of these is left; and deletes
-the generated files in `certs\`. It refuses a resource group without the PoC tag. After a partial
+`-ConfirmSubscriptionId`; `-ResourceGroup` as for deploy). It deletes API Management, the cluster, the
+AGC association, frontend and resource, the role assignments scoped in the two resource groups, and
+the resource group; purges the Key Vault and the API Management service deleted with it (the latter
+would otherwise hold its name for 48 hours); checks that none of these is left; and deletes the
+generated files in `certs\`. It refuses a resource group without the PoC tag. After a partial
 failure, run it again.
 
 AKS removes the node resource group `<name>-nodes` with the cluster. Should it be left behind, the
@@ -294,8 +329,14 @@ Allow half an hour, and more if Azure happens to be upgrading the nodes (see Tro
 | `rogue-client.pem` | client certificate and key from the rogue CA | Key Vault |
 | `pattern-2-origin.pfx`, `.pfx.password`, `.crt` | Application Gateway's listener certificate for `pattern-2.aks-ingress-poc.internal` | Application Gateway |
 | `pattern-2-ingress.crt`, `pattern-2-ingress.key` | the ingress gateway's certificate for `ingress-2.aks-ingress-poc.internal` | cluster Secret |
+| `pattern-3-origin.pfx`, `.pfx.password`, `.crt` | Application Gateway's listener certificate for `pattern-3.aks-ingress-poc.internal` | Application Gateway |
+| `pattern-3-ingress.crt`, `pattern-3-ingress.key` | the ingress gateway's certificate for `ingress-3.aks-ingress-poc.internal`, with the CA's after it | cluster Secret |
+| `apim-client.pfx`, `.pfx.password` | API Management's client certificate and key (`apim-client.aks-ingress-poc.internal`) | API Management |
+| `apim-client.pem` | the same as PEM | the probe pod of `verify.ps1` |
 
-Application Gateway also gets `ca.crt`, to verify its caller and its backend.
+Application Gateway also gets `ca.crt`, to verify its caller and pattern 2's backend; the cluster
+Secret of pattern 3 holds it to verify API Management, which in turn is given the thumbprints of both
+CAs.
 
 The private keys of both CAs are discarded. A complete set is reused, whatever its age; an incomplete
 one, such as one from before pattern 2, is replaced as a whole. The certificates are valid for a year.
@@ -370,6 +411,7 @@ az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "he
 | deleting the cluster fails with `ResourceGroupDeletionBlocked` or `OperationNotAllowed ... Rolling Upgrade in progress` | Azure is upgrading the nodes itself. The script tries up to six times, five minutes apart. If it still fails, wait for the upgrade (`az vmss rolling-upgrade get-latest -g rg-aks-ingress-poc-nodes -n <scale set>`) and run it again |
 | `Teardown is incomplete` | the message lists what is left; run `teardown.ps1` again |
 | `resource group <name>-nodes, not touched` | nothing shows the group is this PoC's. Check it (`az group show -n <name>-nodes`); delete it by hand only if it is yours to remove |
+| `soft-deleted API Management` listed as left | the purge had not finished, or was refused: run `teardown.ps1` again, or `az apim deletedservice list` and `az apim deletedservice purge --service-name <name> --location <region>` |
 | the Key Vault purge is refused | the account lacks the purge permission: have a subscription Owner run `teardown.ps1` |
 
 ## Accepted limitations
