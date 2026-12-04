@@ -1,22 +1,38 @@
 # Runbook: mTLS ingress to a private AKS cluster
 
-How to deploy, prove, use and remove the proof of concept described in
-`.scratch/aks-ingress-poc/spec.md`.
+How to deploy, prove, use, load test and remove the proofs of concept described in
+`.scratch/aks-ingress-poc/spec.md` and `.scratch/ingress-comparison/spec.md`. One deployment creates
+all three ingress patterns; there is no way to deploy one alone. The README compares them.
+
+external-service (Linux App Service) stands in for the edge provider. container-service runs in a
+private AKS cluster and renders a page describing the connection it received.
+
+All commands are run in Windows PowerShell from the root of the repository.
+
+## A whole session
+
+The environment bills while it exists: about A$3.4 an hour for all three patterns without the load
+generator, at list prices of 2026-12-04 (an estimate). Plan the session and finish with teardown.
+
+| Step | Command | Time seen on 2026-12-04 |
+| --- | --- | --- |
+| Check tools, sign-in, quota and credit | see Before deploying | |
+| Deploy | `.\scripts\deploy.ps1` | 49 minutes from nothing; 14 minutes over a running environment |
+| Verify | `.\scripts\verify.ps1` | a few minutes |
+| Smoke load test | `.\scripts\load-test.ps1 -Pattern 1,2,3` | not recorded |
+| Full load test | `.\scripts\load-test.ps1 -Mode full -Pattern 1,2,3 -VmSize Standard_D8s_v5` | about 1 hour 50 minutes |
+| Tear down | `.\scripts\teardown.ps1` | 37 minutes; once 65 |
+| Confirm nothing is left | see Tear down | |
+
+## Ingress pattern 1
 
 ```
 browser -> external-service -> NSG -> AGC (frontend mTLS) -> Istio mTLS -> container-service sidecar -> container-service
 ```
 
-external-service (Linux App Service) stands in for the edge provider. AGC is Application Gateway for
-Containers. container-service runs in a private AKS cluster and renders a page describing the
-connection it received.
-
-All commands are run in Windows PowerShell from the root of the repository.
+AGC is Application Gateway for Containers.
 
 ## Ingress pattern 2
-
-The same deployment also publishes container-service a second way
-(`.scratch/ingress-comparison/spec.md`). It has not yet been run in Azure.
 
 ```
 browser -> external-service -> NSG -> Application Gateway Standard_v2 (frontend mTLS)
@@ -31,8 +47,6 @@ browser -> external-service -> NSG -> Application Gateway Standard_v2 (frontend 
   `externalTrafficPolicy: Local`) and its replicas with `kubectl`; `verify.ps1` checks them.
 
 ## Ingress pattern 3
-
-The same deployment publishes it a third way. It has not yet been run in Azure.
 
 ```
 browser -> external-service -> NSG -> the same Application Gateway (frontend mTLS, its own listener)
@@ -74,7 +88,8 @@ by PowerShell alone.
 - A subscription in which you can create resource groups, resources and role assignments (Owner, or
   Contributor plus Role Based Access Control Administrator), register resource providers, and purge a
   deleted Key Vault and a deleted API Management service (Owner can).
-- 8 vCPUs of DSv5 quota in the region (default `australiaeast`).
+- 8 vCPUs of DSv5 quota in the region (default `australiaeast`) for the cluster, and 4 or 8 more for
+  the load generator.
 - `deploy.ps1` registers any of these resource providers that are not registered yet:
   `Microsoft.ContainerService`, `Microsoft.ContainerRegistry`, `Microsoft.Network`,
   `Microsoft.ManagedIdentity`, `Microsoft.ServiceNetworking`, `Microsoft.NetworkFunction`,
@@ -103,6 +118,22 @@ dotnet test aks-ingress.slnx
 The tests run both .NET services on local ports with a fake origin gateway per ingress pattern between
 them. They say nothing about how real AGC, Application Gateway, API Management or Istio behave; that
 is what `verify.ps1` is for.
+
+## Before deploying
+
+```powershell
+az account show --query "{name:name, id:id}"
+az vm list-usage -l australiaeast -o table          # DSv5 vCPUs: 8 for the cluster, up to 8 more for the load generator
+az apim deletedservice list -o table                # nothing of this PoC
+```
+
+- On a subscription with a spending limit, check the remaining credit in the portal (`az` could not
+  read it on the subscription used). Usage stops when the credit is used up.
+- Check that the Istio add-on revision is still supported and offered. The pinned `asm-1-30` has its
+  end of life listed as "~Jan 2027 (expected)" in the
+  [AKS Istio support policy](https://learn.microsoft.com/en-us/azure/aks/istio-support-policy) (read
+  2026-12-04). `deploy.ps1` stops if the region does not offer it; `-IstioRevision` chooses another,
+  which has not been tried with the pinned ALB Controller or the chart.
 
 ## Deploy
 
@@ -146,7 +177,8 @@ pattern 3, waits for AGC to accept the configuration and for Application Gateway
 healthy, waits for App Service to read the certificates from Key Vault, deploys the external-service
 code, and waits until a request returns the page through each pattern.
 
-A deployment from nothing took about 25 minutes before pattern 3, which has not been timed. While the code of a new app is starting, the last step
+A deployment of all three patterns from nothing took 49 minutes on 2026-12-04; over a running
+environment, 14 minutes. While the code of a new app is starting, the last step
 prints App Service's whole welcome page a few times after `Not yet:`; that is expected and ends by
 itself.
 
@@ -190,8 +222,8 @@ these names is dropped with them. AGC sets `X-Forwarded-Proto` itself.
 
 | Outcome shown (`data-outcome`) | Meaning |
 | --- | --- |
-| `http` | AGC answered; the status is shown. Expected for `valid` (200) |
-| `tls-failure` | TCP connected, then TLS reported an error, such as an alert from AGC. Expected for `none` and `rogue`; the text names the error |
+| `http` | the origin gateway answered; the status is shown. Expected for `valid` (200), and with 400 for `none` and `rogue` in patterns 2 and 3 |
+| `tls-failure` | TCP connected, then TLS reported an error, such as an alert from AGC. Expected for `none` and `rogue` in pattern 1; the text names the error |
 | `connection-closed` | TCP connected, then the connection ended with neither a response nor a TLS error. This does not show why. A refusal can end this way, and so can anything else that closes early |
 | `unreachable` | no TCP connection: DNS, refused or timed out (the NSG drops packets, so a blocked source times out) |
 | `server-certificate-refused` | external-service did not accept AGC's certificate |
@@ -232,8 +264,11 @@ which destroys the environment and takes over an hour:
 2. `.\scripts\deploy.ps1`, with no resource group present, ends without a manual step.
 3. `.\scripts\verify.ps1` reports no failures.
 
-It was last done on 2026-12-03 (ticket 06, under Comments), before later changes to the scripts and
-templates.
+It was done for pattern 1 on 2026-12-03 (ticket 06 of `aks-ingress-poc`, under Comments). For all
+three patterns, on 2026-12-04, a deployment from nothing at commit `a1102b8` was followed by a verify
+run that passed 33 of 35, because two expectations in the checks were wrong; verify passed 35 of 35
+after a redeploy over that environment at commit `6efeda4`. No single deployment from nothing has been
+followed directly by a fully passing verify (ticket 05 of `ingress-comparison`).
 
 The other checks cover the private API server, the absence of public IPs in the cluster, the sidecar
 and strict mTLS, mTLS inside the mesh, the pinned ALB Controller versions, the Gateway API resources,
@@ -279,9 +314,34 @@ parameters: `-Runs`, `-SteadySeconds`, `-RampStepSeconds`, `-WarmUpSeconds`, `-V
 
 Results go to `load-results\<time>-<mode>\`: `summary.md` and `summary.json`, `run.json` (profile and
 capacity settings) and per pattern the raw k6 summaries and logs, the steps and the CPU samples of
-the cluster. They hold no keys or certificates. `.\scripts\summarise-load.ps1 -Directory <folder>`
+the cluster. They hold no keys or certificates (`run.json` does record the origin gateways' addresses
+and the load generator's). `.\scripts\summarise-load.ps1 -Directory <folder>`
 writes the summary again from the raw files. The limiting component it names is inferred from CPU
 use during the first step that was not sustained; check it before relying on it.
+
+### A full run
+
+```powershell
+.\scripts\load-test.ps1 -Pattern 1,2,3                                           # smoke first
+.\scripts\load-test.ps1 -Mode full -Pattern 1,2,3 -VmSize Standard_D8s_v5
+```
+
+- Use `Standard_D8s_v5`. The default `Standard_D4s_v5` ran out of CPU at 1500 new handshakes a second,
+  and even eight vCPUs set most of the new-handshake maxima of patterns 1 and 2.
+- The defaults are 15-second steps, a 30-second warm-up and 3 runs. Longer steps
+  (`-SteadySeconds`, `-RampStepSeconds`) give p99 and the limiting component more samples, and would
+  give Application Gateway time to scale (3 to 5 minutes).
+- One full run of three patterns brought about 256 GB of responses to the load generator. **Whether
+  Azure bills that as internet egress or bandwidth is unverified.** Check the cost analysis before
+  repeating large runs; the list price of internet egress was A$0.18 per GB after 100 GB a month.
+- Before relying on a summary, compare a few figures with the raw files under `pattern-<n>\k6\` and
+  `steps.tsv`. In the saturation tables, "Runs agreeing" counts runs that infer the same limiting
+  component, not the same maximum; the list under each table gives each run.
+- Afterwards, `az network nsg rule list -g rg-aks-ingress-poc --nsg-name <nsg> -o table` should show
+  no `allow-https-from-load-generator` on `nsg-aks-ingress-poc-agc` or on the Application Gateway
+  subnet's NSG.
+
+The run the README cites is `load-results\20261204-053846-full\`.
 
 ## Tear down
 
@@ -314,7 +374,19 @@ It leaves, on purpose:
 - records Azure keeps by itself: the activity log, and an entry for the deleted web app
   (`az webapp deleted list`), which does not stop an app of the same name being created again.
 
-Allow half an hour, and more if Azure happens to be upgrading the nodes (see Troubleshooting).
+Allow 40 minutes (37 seen with all three patterns), and more if Azure happens to be upgrading the
+nodes (65 seen once; see Troubleshooting).
+
+Afterwards, confirm that nothing billable or soft-deleted is left:
+
+```powershell
+az group exists -n rg-aks-ingress-poc                 # false
+az group exists -n rg-aks-ingress-poc-nodes           # false
+az keyvault list-deleted -o table                     # nothing of this PoC
+az apim deletedservice list -o table                  # nothing of this PoC
+az network public-ip list -o table
+az network application-gateway list -o table
+```
 
 ## Certificates
 
@@ -325,7 +397,7 @@ Allow half an hour, and more if Azure happens to be upgrading the nodes (see Tro
 | `ca.crt` | private CA certificate | cluster Secret, Key Vault |
 | `server.crt`, `server.key` | AGC's server certificate for `container-service.aks-ingress-poc.internal` | cluster Secret |
 | `client.pem` | external-service's client certificate and key | Key Vault |
-| `rogue-ca.crt` | a CA nothing trusts | nowhere |
+| `rogue-ca.crt` | a CA nothing trusts | API Management as a thumbprint (the control API), the load generator (the smoke control) |
 | `rogue-client.pem` | client certificate and key from the rogue CA | Key Vault |
 | `pattern-2-origin.pfx`, `.pfx.password`, `.crt` | Application Gateway's listener certificate for `pattern-2.aks-ingress-poc.internal` | Application Gateway |
 | `pattern-2-ingress.crt`, `pattern-2-ingress.key` | the ingress gateway's certificate for `ingress-2.aks-ingress-poc.internal` | cluster Secret |
@@ -392,6 +464,43 @@ az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "he
 .\scripts\deploy.ps1
 ```
 
+### Patterns 2 and 3
+
+```powershell
+az network application-gateway show-backend-health -g rg-aks-ingress-poc -n agw-aks-ingress-poc
+az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "kubectl get service,hpa,pods -n aks-istio-ingress -o wide"
+az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "kubectl get gateways.networking.istio.io,virtualservices.networking.istio.io,authorizationpolicies.security.istio.io -A"
+az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "kubectl logs -n aks-istio-ingress deployment/aks-istio-ingressgateway-internal-asm-1-30 --tail=50"
+az aks command invoke -g rg-aks-ingress-poc -n aks-aks-ingress-poc --command "kubectl exec -n aks-istio-ingress deployment/aks-istio-ingressgateway-internal-asm-1-30 -- pilot-agent request GET stats | grep -i ssl"
+az rest --method get --url "https://management.azure.com/subscriptions/<id>/resourceGroups/rg-aks-ingress-poc/providers/Microsoft.ApiManagement/service/<apim>/backends/ingress?api-version=2025-03-01-preview"
+```
+
+The causes below follow from the configuration; most of these symptoms have not been seen in Azure.
+
+| Symptom | Cause and action |
+| --- | --- |
+| `A soft-deleted API Management service holds the name` | run `teardown.ps1`, which purges it, or `az apim deletedservice purge` |
+| `The load balancer has address ..., not 10.0.6.4` | the ingress gateway's load balancer did not move to its subnet and address; the output describes the Service. Check the cluster identity's role on subnet `istio-ingress`, then deploy again |
+| `Application Gateway does not find backend 'pattern-2' healthy` | the message carries the probe's account. Check the load balancer address, the Secret `ingress-pattern-2-tls` and that `certs\` is the set of this deployment |
+| `The early check of pattern 3 failed` | **the environment is up and billed.** Look at the ingress gateway's log and statistics and the backend (commands above), then fix or tear down. Do not switch certificate validation off |
+| `API Management ... is not closed to the internet` | the change was refused or is still being applied: run `deploy.ps1` again, and check `publicNetworkAccess` |
+| the ingress gateway answers 403 `RBAC: access denied` | the caller's source address or SNI matches no rule. Check `externalTrafficPolicy: Local` on the gateway's Service; without it the source is not the caller's |
+| pattern 2 or 3 answers HTTP 400 to the valid certificate | Application Gateway did not accept the client certificate: `certs\`, Key Vault and the gateway are from different sets |
+| `verify.ps1` finds the ingress gateway's settings or replicas changed | they are set with `kubectl`, not Bicep: run `deploy.ps1` again |
+
+### Load testing
+
+| Symptom | Cause and action |
+| --- | --- |
+| `Not enough quota in ... for ...` | choose a smaller `-VmSize` or request quota |
+| `SSH to the load generator ... does not work` | pass `-OperatorIpAddress` with the address this machine uses for TCP 22 |
+| `failed: no successful request to ...` | the load generator was not admitted, or the pattern does not work: run `verify.ps1`, and see `admission.log` in the results |
+| `failed: smoke steps: ...` | a smoke step had errors, or the control step did not see the server certificate refused; see the step's log under `pattern-<n>\k6\` |
+| limiting component `not determined: no cluster sample during the failing step` | the samples through `az aks command invoke` lag and can miss a 15-second step: run again, with longer steps if it matters |
+| limiting component `load generator CPU` | the maximum is the generator's; use a larger `-VmSize` |
+| `Still present in ...` after removal | run `.\scripts\load-test.ps1 -Remove` again; the load generator bills until it is gone |
+| the NSG check of pattern 1 fails in `verify.ps1` | do not verify during a load test; if none is running, `.\scripts\load-test.ps1 -Remove` |
+
 ### Verification
 
 | Symptom | Cause and action |
@@ -432,12 +541,18 @@ This is a proof of concept, not a production design.
   availability. Availability during a redeployment has not been measured.
 - A private CA and a made-up hostname, no rotation or revocation. Certificates and keys sit in
   `certs\` on the operator's machine.
-- Public container registry and Key Vault endpoints (with authentication); no private endpoints,
-  firewall, forced tunnelling or hub peering; no outbound deny rules.
+- Public container registry and Key Vault endpoints (with authentication); the only private endpoint
+  is API Management's. No firewall, forced tunnelling or hub peering; no outbound deny rules.
 - No WAF, DDoS protection, dashboards, alerting, CI/CD, custom domain or user authentication. No real
   Akamai integration.
 - Pattern 2 has no mutual TLS from Application Gateway into the cluster: the ingress gateway admits
   it by source address and SNI only, so anything placed in Application Gateway's subnet would be
   admitted (only Application Gateways can be).
+- API Management's private endpoint admits any caller in the VNet, and Application Gateway presents
+  it no client certificate. During a first deployment the service is open to the internet until
+  `deploy.ps1` closes it, with no API on it. The control API stays deployed.
+- The origin gateways accept any client certificate the private CA signed, and check no revocation.
+- Any mesh identity may call the pod: strict mTLS, but no authorisation policy on it.
+- The Istio add-on revision `asm-1-30` is near its end of life (see Before deploying).
 - Cluster operations use `az aks command invoke`, which is a convenience for an operator rather than
   a delivery pipeline.
