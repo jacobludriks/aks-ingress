@@ -4,18 +4,18 @@
 
 **Blocked by:** 03 (Pattern 2 works in Azure)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 Needs billable Azure resources: check vCPU quota and remaining credit, show the estimate and get the user's go-ahead first. Tear down afterwards.
 
-- [ ] Early check that a Standard v2 backend can both validate against the private CA and present a client certificate. If not, go back to the user; never switch certificate validation off
-- [ ] API Management is Standard v2 at one unit, with an inbound private endpoint, public network access disabled and outbound VNet integration
-- [ ] The origin gateway requires the edge client certificate, admits only listed sources, and reaches API Management privately
-- [ ] The ingress gateway requires API Management's client certificate for this pattern and admits no other caller to it
-- [ ] API Management only routes, forwards headers and authenticates to the backend: no subscription key, token validation, rate limiting or caching
-- [ ] The real forwarding chain is observed and recorded here, and hop labels and the local imitation match it
-- [ ] The verify script passes for all three patterns, including that API Management is unreachable from the internet and that the ingress gateway refuses this pattern without API Management's certificate
-- [ ] Teardown removes everything, including soft-deleted API Management that would block redeployment
+- [x] Early check that a Standard v2 backend can both validate against the private CA and present a client certificate. If not, go back to the user; never switch certificate validation off
+- [x] API Management is Standard v2 at one unit, with an inbound private endpoint, public network access disabled and outbound VNet integration
+- [x] The origin gateway requires the edge client certificate, admits only listed sources, and reaches API Management privately
+- [x] The ingress gateway requires API Management's client certificate for this pattern and admits no other caller to it
+- [x] API Management only routes, forwards headers and authenticates to the backend: no subscription key, token validation, rate limiting or caching
+- [x] The real forwarding chain is observed and recorded here, and hop labels and the local imitation match it
+- [x] The verify script passes for all three patterns, including that API Management is unreachable from the internet and that the ingress gateway refuses this pattern without API Management's certificate
+- [x] Teardown removes everything, including soft-deleted API Management that would block redeployment
 
 ## Comments
 
@@ -136,3 +136,29 @@ To observe and record here:
   it no client certificate, and no NSG narrows the endpoint.
 - During the first deployment the service is open to the internet until the PATCH, with no API on it.
 - The control API stays deployed: it routes to a backend that must always fail.
+
+### Run in Azure, 2026-12-04
+
+The notes above were written before the run. What happened:
+
+- Deploy of all three patterns from an empty resource group (commit a1102b8): 3:21 to 4:10 PM,
+  49 minutes, with no fix during the run. The early check passed: API Management returned the pod's
+  page, and HTTP 500 through the backend that accepts only the rogue CA.
+- First verify: 33 of 35. Two expectations were wrong:
+  - The chain had one entry more than assumed. API Management appends the address it was called from
+    (Application Gateway, `10.0.5.4`) twice.
+  - Under TLS 1.3 the three refused certificates showed only as `curl: (55) Send failure: Broken
+    pipe`. The check now connects with TLS 1.2, where the alert is reported.
+- After redeploying over the running environment (commit 6efeda4, 14 minutes), verify passed 35 of 35.
+  API Management stayed closed to public network access.
+- Observed chain, left to right: untrusted `192.0.2.1`; end user; external-service outbound address
+  with port; `10.0.5.4`; `10.0.5.4`; an address in `10.0.7.0/24`.
+- Refusals at the ingress gateway: no certificate, `alert handshake failure`; external-service's,
+  `alert certificate unknown`; rogue CA, `alert unknown ca`; API Management's from outside its subnet,
+  HTTP 403 `RBAC: access denied`.
+- API Management from the internet: HTTP 403, "public network access on this
+  `Microsoft.ApiManagement/service/...` is disabled".
+- The pod also receives API Management's front-end headers (among them `Max-Forwards`, `client-ip`,
+  `disguised-host`, `x-arr-ssl`, `x-ms-privatelink-id`), and `X-Forwarded-Client-Cert` carries API
+  Management's client certificate in front of the ingress gateway's mesh identity.
+- Teardown: 37 minutes, including deleting and purging API Management; nothing left (see ticket 05).
