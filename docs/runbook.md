@@ -61,8 +61,9 @@ dotnet test aks-ingress.slnx
 .\scripts\lint.ps1 -HelmPath <helm.exe>      # Bicep build, chart lint and render
 ```
 
-The tests run both .NET services on local ports with a fake AGC between them. They say nothing about
-how real AGC or Istio behave; that is what `verify.ps1` is for.
+The tests run both .NET services on local ports with a fake origin gateway per ingress pattern between
+them. They say nothing about how real AGC, Application Gateway, API Management or Istio behave; that
+is what `verify.ps1` is for.
 
 ## Deploy
 
@@ -128,7 +129,9 @@ az deployment group show -g rg-aks-ingress-poc -n aks-ingress-poc --query proper
 
 The page shows what external-service sent beside the page container-service returned, including the
 `X-Forwarded-For` hops (your address, then external-service's outbound address). Its links select the
-certificate test mode, which can also be given as `?client-certificate=valid|none|rogue`.
+certificate test mode, which can also be given as `?client-certificate=valid|none|rogue`, and the
+ingress pattern (`?ingress-pattern=1|2|3`, default 1; a pattern without a configured target is refused
+with HTTP 400).
 
 external-service is a GET-only proxy. Any path and query is forwarded; every other method (`HEAD`,
 `POST` and so on) is answered with 405 by external-service itself and nothing is sent to AGC. It is

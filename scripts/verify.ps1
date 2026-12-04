@@ -360,8 +360,9 @@ Test-Criterion 'A request through external-service succeeds and shows the full c
     if (-not $script:WebApp) { throw 'external-service was not found.' }
     $operator = $OperatorIpAddress
     if (-not $operator) { $operator = ([string](Invoke-RestMethod 'https://api.ipify.org' -TimeoutSec 30)).Trim() }
-    # Documentation addresses that the browser tries to pass off as part of the route.
-    $result = Invoke-TestMode $outputs.externalServiceUrl 'valid' @{ 'X-Forwarded-For' = '192.0.2.1'; 'True-Client-IP' = '192.0.2.2' }
+    # Documentation addresses that the browser tries to pass off as part of the route, and a claim to
+    # have come through another ingress pattern, which would change the hop labels.
+    $result = Invoke-TestMode $outputs.externalServiceUrl 'valid' @{ 'X-Forwarded-For' = '192.0.2.1'; 'True-Client-IP' = '192.0.2.2'; 'X-Ingress-Pattern' = '3' }
     if ($result.Outcome -ne 'http' -or $result.AgcStatus -ne '200') { throw (Format-Result $result) }
     $pod = Get-ElementText $result.Received 'pod-name'
     if (-not $pod -or ($script:PodName -and $pod -ne $script:PodName)) { throw "The page names pod '$pod', expected '$($script:PodName)'." }
@@ -374,6 +375,8 @@ Test-Criterion 'A request through external-service succeeds and shows the full c
     if ($hops[0].Address -ne '192.0.2.1' -or $hops[0].Label -notmatch '^Untrusted') { throw "The address the browser supplied is not shown as untrusted:`n      $route" }
     if ($hops[1].Address -ne $operator -or $hops[1].Label -notmatch '^End user') { throw "Expected this machine ($operator) as the end user:`n      $route" }
     if ((Get-OutboundAddresses $script:WebApp) -notcontains $hops[2].Address -or $hops[2].Label -notmatch '^external-service outbound') { throw "The rightmost hop is not an outbound address of external-service:`n      $route" }
+    $pattern = Get-ElementText $result.Received 'ingress-pattern'
+    if ($pattern -notmatch '^Pattern 1:') { throw "The page names '$pattern', expected pattern 1." }
     $trueClient = Get-ElementText $result.Received 'true-client-ip'
     if ($trueClient -ne $operator) { throw "True-Client-IP is '$trueClient', expected '$operator'." }
     "HTTP 200 from $($outputs.externalServiceUrl), served by pod $pod; TCP peer $(Get-ElementText $result.Received 'tcp-peer'), X-Forwarded-Proto $(Get-ElementText $result.Received 'x-forwarded-proto'), True-Client-IP $trueClient`n      $route"

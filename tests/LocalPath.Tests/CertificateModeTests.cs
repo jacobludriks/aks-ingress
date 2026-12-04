@@ -43,7 +43,7 @@ public class CertificateModeTests
     [InlineData("rogue", "CN=rogue-external-service")]
     public async Task A_certificate_refused_with_an_HTTP_status_is_reported_with_that_status(string mode, string presented)
     {
-        await using var path = await LocalPathHarness.StartAsync(new() { AgcRefusesClientCertificatesWithHttp400 = true });
+        await using var path = await LocalPathHarness.StartAsync(new() { GatewayRefusesClientCertificatesWithHttp400 = true });
 
         var page = await path.BrowseAsync($"/?client-certificate={mode}");
 
@@ -97,7 +97,7 @@ public class CertificateModeTests
     public async Task No_mode_reuses_what_another_mode_authenticated()
     {
         // This fake answers over HTTP, naming the certificate it was offered on each connection.
-        await using var path = await LocalPathHarness.StartAsync(new() { AgcRefusesClientCertificatesWithHttp400 = true });
+        await using var path = await LocalPathHarness.StartAsync(new() { GatewayRefusesClientCertificatesWithHttp400 = true });
         const string Accepted = "accepted";
         const string None = "Refused: no client certificate";
         const string Rogue = "Refused: CN=rogue-external-service";

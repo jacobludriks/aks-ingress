@@ -42,7 +42,14 @@ spec:
   hostnames:
     - {{ .Values.hostname | quote }}
   rules:
-    - backendRefs:
+    # container-service labels the route by this header. "set" replaces whatever the caller sent.
+    - filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Ingress-Pattern
+                value: "1"
+      backendRefs:
         - name: container-service
           port: {{ .Values.port }}
 ---
