@@ -17,5 +17,6 @@ certs/
 *.csr
 *.srl
 *.pfx
+*.pfx.password
 *.p12
 *.jks

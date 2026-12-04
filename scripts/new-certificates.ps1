@@ -1,8 +1,10 @@
 <#
 .SYNOPSIS
-Generates the PoC certificates: a private CA, AGC's server certificate for a made-up hostname,
-external-service's client certificate, and a rogue CA with its own client certificate.
-Needs only Windows PowerShell 5.1. A complete set for the same hostname is kept as it is.
+Generates the PoC certificates: a private CA, the server certificates of the origin gateways and of
+the Istio ingress gateway for made-up hostnames, external-service's client certificate, and a rogue
+CA with its own client certificate. Needs only Windows PowerShell 5.1. A complete set for the same
+hostnames is kept as it is; an incomplete one, such as one made before a file was added to the list,
+is replaced as a whole.
 
 .DESCRIPTION
 Files written to the output directory (never commit them; certs/ and these extensions are ignored by git):
@@ -13,6 +15,11 @@ Files written to the output directory (never commit them; certs/ and these exten
   client.pem        client certificate and private key, signed by the CA
   rogue-ca.crt      a second CA that nothing trusts
   rogue-client.pem  client certificate and private key, signed by the rogue CA
+  pattern-2-origin.crt           server certificate of pattern 2's Application Gateway listener
+  pattern-2-origin.pfx           the same with its private key and the CA certificate
+  pattern-2-origin.pfx.password  the password of that file
+  pattern-2-ingress.crt          server certificate of the Istio ingress gateway's entry for pattern 2
+  pattern-2-ingress.key          its private key
 
 The private keys of both CAs are discarded: to issue anything, generate the whole set again.
 
@@ -23,6 +30,8 @@ Replaces a complete set.
 param(
     [string]$OutputDirectory,
     [string]$Hostname,
+    [string]$Pattern2Hostname,
+    [string]$Pattern2IngressHostname,
     [switch]$Force
 )
 
@@ -30,6 +39,14 @@ param(
 
 if (-not $OutputDirectory) { $OutputDirectory = $script:CertificateDirectory }
 if (-not $Hostname) { $Hostname = $script:PocHostname }
+if (-not $Pattern2Hostname) { $Pattern2Hostname = $script:PocPattern2Hostname }
+if (-not $Pattern2IngressHostname) { $Pattern2IngressHostname = $script:PocPattern2IngressHostname }
+# The server certificates and the name each carries.
+$serverCertificates = @{
+    'server.crt'            = $Hostname
+    'pattern-2-origin.crt'  = $Pattern2Hostname
+    'pattern-2-ingress.crt' = $Pattern2IngressHostname
+}
 # .NET resolves relative paths against the process directory, not the PowerShell location.
 $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 
@@ -116,8 +133,28 @@ function Test-CompleteSet {
     foreach ($name in $script:CertificateFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $OutputDirectory $name))) { return $false }
     }
-    $server = New-Object "$x509.X509Certificate2" (Join-Path $OutputDirectory 'server.crt')
-    return ($server.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::DnsName, $false) -eq $Hostname)
+    foreach ($name in $serverCertificates.Keys) {
+        $certificate = New-Object "$x509.X509Certificate2" (Join-Path $OutputDirectory $name)
+        $dnsName = $certificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::DnsName, $false)
+        if ($dnsName -ne $serverCertificates[$name]) { return $false }
+    }
+    return $true
+}
+
+# A certificate with its private key and the authority's certificate, as Application Gateway takes
+# its listener certificate.
+function Get-Pfx($Leaf, $Authority, [string]$Password) {
+    $contents = New-Object "$x509.X509Certificate2Collection"
+    [void]$contents.Add([System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::CopyWithPrivateKey($Leaf.Certificate, $Leaf.Key))
+    # Read back from its bytes, so that only the public part of the authority goes in.
+    [void]$contents.Add((New-Object "$x509.X509Certificate2" (, $Authority.Certificate.RawData)))
+    return , $contents.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pkcs12, $Password)
+}
+
+function New-Password {
+    $bytes = New-Object byte[] 24
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    return [Convert]::ToBase64String($bytes)
 }
 
 function Save-File([string]$Name, [string]$Text) {
@@ -125,7 +162,7 @@ function Save-File([string]$Name, [string]$Text) {
 }
 
 if (-not $Force -and (Test-CompleteSet)) {
-    Write-Host "Keeping the certificates for $Hostname in $OutputDirectory"
+    Write-Host "Keeping the certificates for $($serverCertificates.Values -join ', ') in $OutputDirectory"
     return
 }
 
@@ -138,6 +175,9 @@ $server = New-Leaf $Hostname $ca $serverAuthentication $Hostname
 $client = New-Leaf 'aks-ingress-poc client' $ca $clientAuthentication
 $rogueCa = New-Authority 'aks-ingress-poc rogue CA'
 $rogueClient = New-Leaf 'aks-ingress-poc rogue client' $rogueCa $clientAuthentication
+$origin2 = New-Leaf $Pattern2Hostname $ca $serverAuthentication $Pattern2Hostname
+$ingress2 = New-Leaf $Pattern2IngressHostname $ca $serverAuthentication $Pattern2IngressHostname
+$origin2Password = New-Password
 
 Save-File 'ca.crt' (Get-CertificatePem $ca.Certificate)
 Save-File 'server.crt' (Get-CertificatePem $server.Certificate)
@@ -145,5 +185,10 @@ Save-File 'server.key' (Get-KeyPem $server.Key)
 Save-File 'client.pem' ((Get-CertificatePem $client.Certificate) + (Get-KeyPem $client.Key))
 Save-File 'rogue-ca.crt' (Get-CertificatePem $rogueCa.Certificate)
 Save-File 'rogue-client.pem' ((Get-CertificatePem $rogueClient.Certificate) + (Get-KeyPem $rogueClient.Key))
+Save-File 'pattern-2-origin.crt' (Get-CertificatePem $origin2.Certificate)
+[IO.File]::WriteAllBytes((Join-Path $OutputDirectory 'pattern-2-origin.pfx'), (Get-Pfx $origin2 $ca $origin2Password))
+Save-File 'pattern-2-origin.pfx.password' $origin2Password
+Save-File 'pattern-2-ingress.crt' (Get-CertificatePem $ingress2.Certificate)
+Save-File 'pattern-2-ingress.key' (Get-KeyPem $ingress2.Key)
 
-Write-Host "Wrote new certificates for $Hostname to $OutputDirectory"
+Write-Host "Wrote new certificates for $($serverCertificates.Values -join ', ') to $OutputDirectory"

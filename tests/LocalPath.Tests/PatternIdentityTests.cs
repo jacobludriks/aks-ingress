@@ -7,7 +7,8 @@ public class PatternIdentityTests
     [InlineData(
         2,
         "The pod sees the Istio ingress gateway's mesh identity, not external-service's client certificate. "
-        + "That certificate is verified by Application Gateway and terminates there.")]
+        + "That certificate is verified by Application Gateway and terminates there. Application Gateway "
+        + "presents no client certificate to the Istio ingress gateway, which admits it by its source address.")]
     [InlineData(
         3,
         "The pod sees the Istio ingress gateway's mesh identity, not external-service's client certificate. "

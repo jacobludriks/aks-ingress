@@ -13,20 +13,22 @@ namespace LocalPath.Tests;
 /// <summary>
 /// Stands in for the origin gateway of one ingress pattern and the private path behind it: serves TLS,
 /// requires a client certificate from the test CA, adds the forwarding headers as that pattern's chain
-/// would and forwards to container-service. Like real AGC it refuses a missing or untrusted client
-/// certificate during TLS. It can instead refuse with HTTP 400, which real AGC was not seen to do, so
-/// that a test can read which certificate was offered. Unlike real AGC it does not list the issuers it
-/// accepts (SChannel will not without machine settings). The chains of patterns 2 and 3 have not been
-/// observed in Azure. It proves nothing about real AGC, Application Gateway, API Management or Istio.
+/// would and forwards to container-service. As pattern 1's it refuses a missing or untrusted client
+/// certificate during TLS, like real AGC; as pattern 2's or 3's it completes the handshake and answers
+/// HTTP 400, as Application Gateway is documented to do in strict mode. Pattern 1's can be told to
+/// answer 400 too, so that a test can read which certificate was offered. Unlike the real gateways it
+/// does not list the issuers it accepts (SChannel will not without machine settings). The behaviour and
+/// chains of patterns 2 and 3 have not been observed in Azure. It proves nothing about real AGC,
+/// Application Gateway, API Management or Istio.
 /// </summary>
 public sealed class FakeOriginGateway : IAsyncDisposable
 {
     public const string RequestId = "fake-request-id";
 
     /// <summary>Made-up private addresses at which the later hops of patterns 2 and 3 see each other.</summary>
-    public const string ApplicationGatewayAddress = "10.0.4.4";
+    public const string ApplicationGatewayAddress = "10.0.5.4";
 
-    public const string ApiManagementAddress = "10.0.5.4";
+    public const string ApiManagementAddress = "10.0.7.4";
 
     /// <summary>Real AGC adds the TLS fingerprint of its caller.</summary>
     private const string Fingerprint = "fake-agc-ja4-fingerprint";
@@ -54,6 +56,8 @@ public sealed class FakeOriginGateway : IAsyncDisposable
         string? patternHeaderOverride,
         bool refuseClientCertificatesWithHttp400)
     {
+        // Application Gateway, the origin gateway of patterns 2 and 3, refuses over HTTP, not during TLS.
+        var refusesOverHttp = pattern != 1 || refuseClientCertificatesWithHttp400;
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0, listen =>
@@ -71,11 +75,11 @@ public sealed class FakeOriginGateway : IAsyncDisposable
                 // Serving the certificate only for the expected SNI makes a wrong SNI visible to callers.
                 ServerCertificateSelector = (_, sni) => sni == hostname ? serverCertificate : null,
                 // To answer a bad certificate over HTTP, the handshake has to let it through.
-                ClientCertificateMode = refuseClientCertificatesWithHttp400
+                ClientCertificateMode = refusesOverHttp
                     ? ClientCertificateMode.AllowCertificate
                     : ClientCertificateMode.RequireCertificate,
                 ClientCertificateValidation = (certificate, _, _) =>
-                    refuseClientCertificatesWithHttp400 || IsSignedBy(certificate, clientCa),
+                    refusesOverHttp || IsSignedBy(certificate, clientCa),
             });
         }));
 

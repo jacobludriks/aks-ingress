@@ -105,8 +105,11 @@ public sealed class LocalPathHarness : IAsyncDisposable
         List<string> furtherSettings = [];
         foreach (var pattern in options.FurtherPatterns)
         {
-            var port = _furtherPorts[pattern] =
-                await StartGatewayAsync(pattern, serverPki.IssueServer(HostnameOf(pattern)));
+            var port = _furtherPorts[pattern] = await StartGatewayAsync(
+                pattern,
+                pattern == 2 && certificates.Pattern2Server is { } supplied
+                    ? supplied
+                    : serverPki.IssueServer(HostnameOf(pattern)));
             furtherSettings.Add($"--Pattern{pattern}:Address=https://127.0.0.1:{port}");
             furtherSettings.Add($"--Pattern{pattern}:Hostname={HostnameOf(pattern)}");
         }
@@ -223,8 +226,15 @@ internal sealed record PathCertificates(X509Certificate2 Server, string CaPem, s
             X509CertificateLoader.LoadPkcs12(server.Export(X509ContentType.Pkcs12), null),
             Read("ca.crt"),
             Read("client.pem"),
-            Read("rogue-client.pem"));
+            Read("rogue-client.pem"))
+        {
+            Pattern2Server = X509CertificateLoader.LoadPkcs12FromFile(
+                Path.Combine(directory, "pattern-2-origin.pfx"), Read("pattern-2-origin.pfx.password")),
+        };
     }
+
+    /// <summary>The certificate of pattern 2's origin gateway, where the set has one of its own.</summary>
+    public X509Certificate2? Pattern2Server { get; init; }
 }
 
 public sealed record LocalPathOptions
