@@ -30,13 +30,15 @@ public class PatternForwardingChainTests
         Assert.Equal(
             [
                 Labels.Untrusted, Labels.Untrusted, Labels.EndUser, Labels.OutboundViaApplicationGateway,
-                Labels.ApplicationGatewayViaApiManagement, Labels.ApiManagementViaIstio,
+                Labels.ApplicationGatewayViaApiManagement, Labels.ApplicationGatewayRepeatedByApiManagement,
+                Labels.ApiManagementViaIstio,
             ],
             page.Hops.Select(hop => hop.Label));
         Assert.Equal(LocalPathHarness.BrowserAddress, page.Hops[2].Address);
         Assert.StartsWith(LocalPathHarness.OutboundAddress + ":", page.Hops[3].Address);
         Assert.Equal(FakeOriginGateway.ApplicationGatewayAddress, page.Hops[4].Address);
-        Assert.Equal(FakeOriginGateway.ApiManagementAddress, page.Hops[5].Address);
+        Assert.Equal(FakeOriginGateway.ApplicationGatewayAddress, page.Hops[5].Address);
+        Assert.Equal(FakeOriginGateway.ApiManagementAddress, page.Hops[6].Address);
     }
 
     [Theory]

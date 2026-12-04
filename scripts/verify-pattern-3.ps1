@@ -109,8 +109,10 @@ Test-Criterion 'Application Gateway sends pattern 3 to API Management and finds 
     $report
 }
 
-# From a pod outside the mesh, with each certificate in turn. The gateway ends the handshake for any
-# but API Management's; with that one the handshake completes and the caller's address is refused,
+# From a pod outside the mesh, with each certificate in turn, over TLS 1.2: under TLS 1.3 the request
+# is already on its way when the gateway rejects the certificate, and curl then often reports only a
+# broken pipe. The gateway ends the handshake for any but API Management's; with that one the
+# handshake completes and the caller's address is refused,
 # which is also the control for the others. The keys go only into this short-lived probe pod.
 Test-Criterion "The ingress gateway refuses pattern 3 without API Management's client certificate, and from outside its subnet even with it" {
     $files = 'ca.crt', 'client.pem', 'rogue-client.pem', 'apim-client.pem'
@@ -128,7 +130,7 @@ ask() {
   label=$1
   shift
   code=0
-  status=$(kubectl exec probe -n __OUTSIDE__ -- curl -sS -m 15 --cacert /tmp/ca.crt --resolve __HOST__:443:__ADDRESS__ -o /tmp/body -w '%{http_code}' "$@" https://__HOST__/ 2>/tmp/error) || code=$?
+  status=$(kubectl exec probe -n __OUTSIDE__ -- curl -sS -m 15 --tls-max 1.2 --cacert /tmp/ca.crt --resolve __HOST__:443:__ADDRESS__ -o /tmp/body -w '%{http_code}' "$@" https://__HOST__/ 2>/tmp/error) || code=$?
   echo "${label}_exit=$code"
   echo "${label}_code=$status"
   echo "${label}_error=$(tr '\r\n' '  ' </tmp/error | cut -c1-300)"
@@ -175,14 +177,15 @@ Test-Criterion 'Pattern 3: a request through external-service succeeds and shows
     $route = ($hops | ForEach-Object { "$($_.Address)  $($_.Label)" }) -join "`n      "
     $headers = (Get-ReceivedHeaderLines $result.Received) -join "`n      "
     $seen = "Hops:`n      $route`n      Headers received:`n      $headers"
-    if ($hops.Count -ne 5) { throw "Expected five hops (supplied by the browser, end user, external-service, Application Gateway, API Management). $seen" }
+    if ($hops.Count -ne 6) { throw "Expected six hops (supplied by the browser, end user, external-service, Application Gateway twice, API Management). $seen" }
     # Which of the proxies append the port is part of what is to be observed.
     $addresses = @($hops | ForEach-Object { $_.Address -replace '^([\d.]+):\d+$', '$1' })
     if ($addresses[0] -ne '192.0.2.1' -or $hops[0].Label -notmatch '^Untrusted') { throw "The address the browser supplied is not shown as untrusted. $seen" }
     if ($addresses[1] -ne $operator -or $hops[1].Label -notmatch '^End user') { throw "Expected this machine ($operator) as the end user. $seen" }
     if ((Get-OutboundAddresses $script:WebApp) -notcontains $addresses[2] -or $hops[2].Label -notmatch '^external-service outbound .*Application Gateway') { throw "The third hop is not an outbound address of external-service. $seen" }
     if (-not (Test-InRange $addresses[3] $outputs.appGatewaySubnetPrefix) -or $hops[3].Label -notmatch '^Application Gateway address \(appended by API Management\)') { throw "The fourth hop is not an address in Application Gateway's subnet $($outputs.appGatewaySubnetPrefix). $seen" }
-    if (-not (Test-InRange $addresses[4] $outputs.apimIntegrationSubnetPrefix) -or $hops[4].Label -notmatch '^API Management address') { throw "The rightmost hop is not an address in API Management's subnet $($outputs.apimIntegrationSubnetPrefix). $seen" }
+    if ($addresses[4] -ne $addresses[3] -or $hops[4].Label -notmatch '^Application Gateway address .*second time') { throw "The fifth hop does not repeat Application Gateway's address. $seen" }
+    if (-not (Test-InRange $addresses[5] $outputs.apimIntegrationSubnetPrefix) -or $hops[5].Label -notmatch '^API Management address') { throw "The rightmost hop is not an address in API Management's subnet $($outputs.apimIntegrationSubnetPrefix). $seen" }
     $pattern = Get-ElementText $result.Received 'ingress-pattern'
     if ($pattern -notmatch '^Pattern 3:') { throw "The page names '$pattern', expected pattern 3." }
     $trueClient = Get-ElementText $result.Received 'true-client-ip'

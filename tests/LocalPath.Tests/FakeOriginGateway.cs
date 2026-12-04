@@ -124,14 +124,19 @@ public sealed class FakeOriginGateway : IAsyncDisposable
         {
             1 => [peer],
             2 => [peerAndPort, ApplicationGatewayAddress],
-            _ => [peerAndPort, ApplicationGatewayAddress, ApiManagementAddress],
+            // API Management appends the address it was called from twice.
+            _ => [peerAndPort, ApplicationGatewayAddress, ApplicationGatewayAddress, ApiManagementAddress],
         };
         var received = string.Join(", ", headers["X-Forwarded-For"].ToArray());
         // Real AGC and the Istio ingress gateway append after a bare comma, Application Gateway after a
-        // comma and a space.
+        // comma and a space. API Management rewrites the whole list with bare commas.
         var chain = string.Join(',', appended);
         headers["X-Forwarded-For"] = forwardedForOverride
-            ?? (received.Length == 0 ? chain : received + (pattern == 1 ? "," : ", ") + chain);
+            ?? (received.Length == 0 ? chain : received + (pattern == 2 ? ", " : ",") + chain);
+        if (pattern == 3)
+        {
+            headers["X-Forwarded-For"] = headers["X-Forwarded-For"].ToString().Replace(", ", ",");
+        }
         // These replace whatever the caller sent. The last is how container-service learns the pattern.
         headers["X-Forwarded-Proto"] = "https";
         headers["X-Request-Id"] = RequestId;
